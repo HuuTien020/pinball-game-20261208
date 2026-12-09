@@ -582,3 +582,69 @@ Local HEAD before: ba5beff (fix round 1). NOT pushed, NOT submitted, NO bundle/c
   ball reads dark at r 6 (dark rim dominates); the claw is subtle at
   full-frame size (reads clearly only in the close-up).
 - NOT pushed, NOT submitted, NO bundle/check — parent handles those.
+
+## Target-L redesign + border removal (2026-12-09, ~20:00)
+- PROBLEM: target L (#0, 86,215) nearly unreachable — 5 hits/900 s bot run
+  (baseline re-measured; A 17, N 33, T 48, E 66, R 76, N 64). Reached only
+  via serve (4) + Pier ramp exit (1). Root cause: orbit falls hug the left
+  wall (x~30-34), missing L by 56 px; Pier ramp mouth (118,330) sat in the
+  only rising lane below L; no flipper shot reaches y=215 directly (a hard
+  shot tops out ~y=285 — targets are fed by serve + ramp exits, not shots).
+- FIX: a short FLOATING deflector rail in table.js, add(54,197, 62,203) —
+  an 8 px segment above L, deliberately NOT touching the left wall. A
+  wall-attached rail (20,182)-(55,212) caught every wall-hugger and
+  funnelled it onto L: 270-304 hits/900 s (3-4x per ball), total targets
+  561-577, game far too easy. A 14 px floating rail (52,195)-(66,205) gave
+  L=25 but pushed avg ball to 24.2 s / 34 drains (baseline 18.4 s / 44).
+  The 8 px rail gives L=47 with balance intact. Both ends free, no pocket;
+  sits left of the Pier dragon body, clear of the ramp path.
+- Pier mouth move was TRIED and REVERTED: moving the mouth to (148,338)
+  and re-routing the path right of x=105 left L at 5 hits — the left
+  column at y=215 was already free; the mouth was not the blocker. The
+  original Pier path/mouth (118,330) is restored.
+- REACHABILITY (900 s, bot seed 12345 / serve seed 777, deterministic,
+  re-run twice identical): L 47, A 24, N 46, T 48, E 58, R 74, N 64;
+  Pier ramp 17, Lighthouse ramp 3 (within its observed 2-6 fluctuation),
+  dock 14 locks, culverts 28/15. L is now mid-pack, same order as the
+  others. Approaches for L: dropped from top/orbit (35), serve (10).
+- BOT 900 s: 17 games, 92 balls, 49 drains, avg ball 16.2 s (fix round 2:
+  16.7 s / 48 drains — balance held), locks 16, festivals 3, culvert 51,
+  max rank Harbour Master (3), auto-nudges 36, tilts 0, worst step 49 ms,
+  score 263,000. (No-deflector baseline for this bot config: 18.4 s /
+  44 drains / 507,000.)
+- FULL SUITE ALL PASS: tunnel 4/4, dock 12/12, flipper-stuck 4/4,
+  bounce 2/2, bumper 4/4, reachability ALL PASS, bot ALL PASS.
+- BORDER REMOVED (Tien 19:53: "bỏ viền hoa văn, nhìn không đẹp"): the gold
+  xiangyun scroll band + corner diamonds are DELETED — drawBorder() and its
+  drawFrame() call removed from renderer.js (cloudScroll kept: the sky
+  background still uses it). No drawBorder references remain. Frame edges
+  are now a clean plain edge; confirmed in all 4 screenshots.
+- CAPTURE ALL PASS (Playwright, 1280x720): 0 console errors, 0 failed
+  requests, 0 off-origin; real-mouse ball-hit minVy -663, rose 94 px;
+  keys/mouse/touch/contextmenu/plunger all pass. 4 screenshots re-captured
+  (border gone, target row changed): 1-cover 184,712; 2-action 184,171;
+  3-skillshot 180,079; 4-end 119,360 (all ≤256 KiB) + close-up 44,459 B
+  (byte-identical to before). All 5 read at full size and at 300 px.
+- Screenshots read: (1) cover — TIDE x3, dock open 1 locked, L/A/N/T lit,
+  dragons + original high scores, clean frame; (2) Festival — 3 balls, TIDE
+  x5, ALL 7 lanterns lit incl. L, clean frame; (3) culvert — ball out the
+  right mouth with flash, "1 MORE TARGET TO OPEN", L/A/N lit, clean frame;
+  (4) game over 486,250 PILOT, YOU #1 + original table, PLAY AGAIN, clean
+  frame. At 300 px the ice/fire dragon contrast reads clearly, the target
+  row reads as dots, GAME OVER + score + PLAY AGAIN stay legible.
+- main.ts twice byte-identical (sha 1b3dae20…); dossier.json 1,059,977
+  bytes (under 1,572,864), contains all 4 new screenshot hashes; 0 rmSync;
+  0 network refs in game/.
+- 3 biggest remaining weaknesses (honest): (1) the ball is still the
+  smallest element in every frame (steel helps, but r 10 on a 460x600
+  table); at 300 px the ball is a dot and the dragon's specifically
+  *Chinese* features (antlers, whiskers, scales, pearl) are lost — only
+  the coloured serpentine bodies + heads survive shrinking; (2) the
+  Lighthouse ramp is the least-reached feature (3 hits/900 s vs Pier 17)
+  — it was already marginal (6 baseline) and the deflector did not help
+  it; if it drops further it may need its own lane nudge; (3) the floating
+  deflector is a subtle, slightly odd visual — a short rail floating in
+  the left column with no support; at full size it reads as a guide rail,
+  at 300 px it is nearly invisible, so a player cannot tell *why* balls
+  drift toward L (it works, but the cause is not legible).
+- NOT pushed, NOT submitted, NO bundle/check — parent handles those.

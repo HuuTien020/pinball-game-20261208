@@ -83,6 +83,16 @@ export function buildTable() {
   // lane, or a launched ball would bounce off it back down the lane.
   add(20, 280, 95, 420);
   add(408, 300, 365, 420);
+  // Left-lane deflector (target-L redesign, 2026-12-09): a short FLOATING
+  // rail above target L. It deliberately does NOT touch the left wall:
+  // a wall-attached rail caught every wall-hugging ball and funnelled
+  // it onto L (270-304 hits/900 s, 3-4x per ball). This narrow floating
+  // segment (x 54-62, 8 px) only intercepts balls already drifting
+  // through a thin slice of the left column at that height, nudging a
+  // fraction of them rightward onto L (86,215). Both ends are free, so
+  // no pocket. Kept narrow on purpose: a wider rail kept the ball in
+  // the upper playfield too long (avg ball 24.2 s vs 18.4 s baseline).
+  add(54, 197, 62, 203);
   // Lane dividers (outlane | inlane).
   add(66, 435, 100, 540);
   add(380, 435, 360, 540);

@@ -70,7 +70,6 @@ export function drawFrame(ctx, game, ui) {
   drawTicker(ctx, game, t, ui.frozen);
   if (ui.shotLabel) drawShotLabel(ctx, ui.shotLabel);
   drawOverlays(ctx, game, t, ui);
-  drawBorder(ctx);
 }
 
 // Polished steel ball: a bright specular near-white offset top-left, mid
@@ -102,9 +101,9 @@ function steelBallShine(ctx, x, y, r) {
 }
 
 // Xiangyun (auspicious cloud) scroll: a spiral curl with a flowing tail —
-// the traditional Chinese cloud motif, used in the skyline and the frame
-// border. Drawn at scale s (1 = ~26 px wide), centred at (x, y), with the
-// tail sweeping to the right; rotate it for the other frame edges.
+// the traditional Chinese cloud motif, used in the skyline. Drawn at scale
+// s (1 = ~26 px wide), centred at (x, y), with the tail sweeping to the
+// right; rotate it for other orientations.
 function cloudScroll(ctx, x, y, s, color) {
   ctx.strokeStyle = color;
   ctx.lineWidth = 2.5 * s;
@@ -119,51 +118,6 @@ function cloudScroll(ctx, x, y, s, color) {
   ctx.moveTo(x + 4.5 * s, y - 1 * s);
   ctx.quadraticCurveTo(x + 10 * s, y - 4.5 * s, x + 13 * s, y + 1 * s);
   ctx.stroke();
-}
-
-// Ornamental oriental frame: a repeating xiangyun cloud-scroll band at
-// the extreme edges (top 0-10, bottom 710-720, left 0-10, right 1270-1280).
-// Muted gold, chunky enough to read at contact-sheet size, but thin and
-// low-contrast enough not to compete with the ball, flippers, ramps or
-// HUD. Clear of the title (y 36), score, ticker text (baseline 706), shot
-// label (y 66) and BUILD stamp (y 690): the motif stays inside its 10 px
-// band. Drawn last, on top of everything including the overlays, so it
-// frames the title and game-over screens too.
-function drawBorder(ctx) {
-  const col = 'rgba(255, 179, 71, 0.65)';
-  ctx.save();
-  for (let x = 14; x < W; x += 26) {
-    cloudScroll(ctx, x, 5, 0.85, col);
-    ctx.save();
-    ctx.translate(x, 715);
-    ctx.rotate(Math.PI);
-    cloudScroll(ctx, 0, 0, 0.85, col);
-    ctx.restore();
-  }
-  for (let y = 24; y < H; y += 26) {
-    ctx.save();
-    ctx.translate(5, y);
-    ctx.rotate(Math.PI / 2);
-    cloudScroll(ctx, 0, 0, 0.85, col);
-    ctx.restore();
-    ctx.save();
-    ctx.translate(1275, y);
-    ctx.rotate(-Math.PI / 2);
-    cloudScroll(ctx, 0, 0, 0.85, col);
-    ctx.restore();
-  }
-  // Corner diamonds tie the four bands together.
-  ctx.fillStyle = col;
-  for (const [cx, cy] of [[5, 5], [1275, 5], [5, 715], [1275, 715]]) {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 4);
-    ctx.lineTo(cx + 4, cy);
-    ctx.lineTo(cx, cy + 4);
-    ctx.lineTo(cx - 4, cy);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
 }
 
 function drawTopBar(ctx, game) {
