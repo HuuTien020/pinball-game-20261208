@@ -5,15 +5,15 @@
 // canvas, no DOM, no audio — a three.js renderer can replace the canvas one
 // later without touching this file. Pure JS, importable from Node tests.
 
-import { buildTable, pointAt, BALL_R } from './table.js?v=20261209f';
-import { sweptCircleSegment, reflect, circleCircle, capSpeed } from './physics.js?v=20261209f';
-import { closestOnSegment } from './vec.js?v=20261209f';
+import { buildTable, pointAt, BALL_R } from './table.js?v=20261209g';
+import { sweptCircleSegment, reflect, circleCircle, capSpeed } from './physics.js?v=20261209g';
+import { closestOnSegment } from './vec.js?v=20261209g';
 import {
   createRules, updateRules, onTargetHit, onRamp, onFlipperShot, onBumper,
   onSling, onSkillShot, onDrain, onKickback, onTilt, registerNudge,
   onDockLock, endFestival, onCulvert,
   loadHighs, saveHighs, insertHigh, BALLS_PER_GAME,
-} from './rules.js?v=20261209f';
+} from './rules.js?v=20261209g';
 
 export const STEP = 1 / 240; // fixed timestep
 const GRAVITY = 1900; // px/s^2, sloped-table gravity

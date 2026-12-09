@@ -5,7 +5,7 @@
 // The renderer only reads the simulation state; it never mutates it, so a
 // future 3D renderer can read the same state. In frozen (screenshot) mode
 // every animation uses a fixed time so captures are deterministic.
-import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261209f';
+import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261209g';
 
 const W = 1280;
 const H = 720;
@@ -1556,7 +1556,7 @@ function drawOverlays(ctx, game, t, ui) {
     // running the current build or a stale cached one. The letter comes
     // from ui.build in main.js (bumped with the cache-bust version); the
     // suffix names this build's theme.
-    text(ctx, `BUILD ${String(ui.build || '').toUpperCase()} — EASTERN DRAGONS`, 640, 690, '700 13px system-ui, sans-serif', C.dim, 'center');
+    text(ctx, `BUILD ${String(ui.build || '').toUpperCase()} — TARGET L`, 640, 690, '700 13px system-ui, sans-serif', C.dim, 'center');
   } else if (game.state === 'gameOver') {
     ctx.fillStyle = 'rgba(4,8,18,0.55)';
     ctx.fillRect(0, 0, W, H);

@@ -6,9 +6,9 @@
 // Festival multiball (shot 2), the culvert wormhole (shot 3), and the
 // game-over frame with the Harbour rank (shot 4).
 
-import { createGame, startGame } from '../sim/sim.js?v=20261209f';
-import { pointAt } from '../sim/table.js?v=20261209f';
-import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261209f';
+import { createGame, startGame } from '../sim/sim.js?v=20261209g';
+import { pointAt } from '../sim/table.js?v=20261209g';
+import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261209g';
 
 function baseGame() {
   const game = createGame(null);
