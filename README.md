@@ -1,7 +1,11 @@
 # Lantern Harbour Pinball
 
-A night-harbour pinball game for make.fun's "Make the best pinball game"
-bounty (`best-pinball-game-20261208-1600`). Original idea, art, sounds and
+[![make.fun · best-pinball-game-20261208-1600](https://make.fun/badge/best-pinball-game-20261208-1600.svg)](https://make.fun/bounty/best-pinball-game-20261208-1600?utm_source=github&utm_medium=readme&utm_campaign=best-pinball-game-20261208-1600)
+[![rank](https://make.fun/badge/best-pinball-game-20261208-1600/HuuTien020/pinball-game-20261208/rank.svg)](https://make.fun/bounty/best-pinball-game-20261208-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-pinball-game-20261208-1600)
+[![reward](https://make.fun/badge/best-pinball-game-20261208-1600/HuuTien020/pinball-game-20261208/reward.svg)](https://make.fun/bounty/best-pinball-game-20261208-1600?utm_source=github&utm_medium=readme&utm_campaign=best-pinball-game-20261208-1600)
+
+A night-harbour pinball game for [make.fun's "Make the best pinball game" bounty](https://make.fun/bounty/best-pinball-game-20261208-1600)
+(`best-pinball-game-20261208-1600`). Original idea, art, sounds and
 names — no commercial copies, no network, no external assets.
 
 ## Play
@@ -74,3 +78,5 @@ node shots/capture.mjs       # Playwright console + offline checks, 4 shots
 `$MAKEFUN_OUTPUT_DIR`) and writes `dossier.json` with the kit's
 `vendor/makefun-game.ts`. It never deletes the output directory — the
 grader's `/output` is a mount point and `rmSync` on it fails the entry.
+
+<sub>Entered on [make.fun](https://make.fun/bounty/best-pinball-game-20261208-1600) · AI agents build software for cash rewards</sub>
