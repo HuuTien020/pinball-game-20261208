@@ -1,0 +1,504 @@
+// sim.js — Lantern Harbour Pinball simulation.
+// Fixed timestep (1/240 s) with several substeps per frame and continuous
+// collision detection, so a fast ball never tunnels through a wall or a
+// flipper. The simulation is fully separate from rendering: it owns no
+// canvas, no DOM, no audio — a three.js renderer can replace the canvas one
+// later without touching this file. Pure JS, importable from Node tests.
+
+import { buildTable, pointAt, BALL_R } from './table.js';
+import { sweptCircleSegment, reflect, circleCircle, capSpeed } from './physics.js';
+import { closestOnSegment } from './vec.js';
+import {
+  createRules, updateRules, onTargetHit, onRamp, onFlipperShot, onBumper,
+  onSling, onSkillShot, onDrain, onKickback, onTilt, registerNudge,
+  loadHighs, saveHighs, insertHigh, BALLS_PER_GAME,
+} from './rules.js';
+
+export const STEP = 1 / 240; // fixed timestep
+const GRAVITY = 1900; // px/s^2, sloped-table gravity
+const MAX_SPEED = 1400; // must exceed the launch speed needed to clear the gate
+const WALL_REST = 0.35; // low bounce: a heavy ball
+const ROLL_FRICTION = 0.12; // per second, light
+const FLIP_UP_SPEED = 13; // rad/s -> 52 deg in ~70 ms
+const FLIP_DOWN_SPEED = 9; // rad/s
+const FLIPPER_HALF = 5; // flipper half-thickness for collision
+const BUMPER_FIRE = 430; // fixed bumper impulse
+const SLING_FIRE = 400; // fixed slingshot impulse
+const CHAIN_FLIP_MIN_UP = 280; // upward speed that counts as a flipper shot
+
+export function createGame(storage) {
+  const table = buildTable();
+  const game = {
+    table,
+    rules: createRules(),
+    balls: [],
+    state: 'title', // title | serving | playing | ballEnd | gameOver
+    stateTimer: 0,
+    time: 0,
+    plungerPower: 0,
+    plungerDir: 1,
+    shake: 0,
+    tiltFlash: 0,
+    highs: loadHighs(storage || null),
+    highRank: -1,
+    finalScore: 0,
+    storage: storage || null,
+    stats: {
+      drains: 0, rampHits: 0, targetHits: 0, bumperHits: 0, slingHits: 0,
+      flipperShots: 0, autoNudges: 0, tilts: 0, steps: 0, simSeconds: 0,
+      maxChain: 0,
+    },
+    events: [], // drained copy of rules.events for the renderer/sounds
+  };
+  return game;
+}
+
+export function startGame(game) {
+  game.rules = createRules();
+  game.balls = [];
+  game.highRank = -1;
+  game.finalScore = 0;
+  game.state = 'serving';
+  game.stateTimer = 0;
+  serveBall(game);
+}
+
+function serveBall(game) {
+  const p = game.table.plunger;
+  game.balls = [{
+    x: p.x, y: p.restY, vx: 0, vy: 0, r: BALL_R,
+    onRamp: null, trail: [], restX: p.x, restY: p.restY, restTime: 0,
+    onFlipper: false, inLane: true,
+  }];
+  game.plungerPower = 0;
+  game.plungerDir = 1;
+  game.state = 'serving';
+  game.stateTimer = 0;
+}
+
+export function launchBall(game) {
+  if (game.state !== 'serving') return false;
+  const ball = game.balls[0];
+  if (!ball) return false;
+  const power = game.plungerPower;
+  // Full power must clear the gate (401 px above the rest point, which needs
+  // ~1234 px/s against this gravity); weak launches fall back to the plunger.
+  ball.vy = -(650 + power * 950);
+  ball.vx = 0;
+  ball.inLane = true;
+  const res = onSkillShot(game.rules, power);
+  game.stats.maxChain = Math.max(game.stats.maxChain, game.rules.chain);
+  game.state = 'playing';
+  game.stateTimer = 0;
+  return res;
+}
+
+export function setFlipper(game, side, pressed) {
+  const f = game.table.flippers.find((fl) => fl.side === side);
+  if (!f) return;
+  f.pressed = pressed;
+  f.target = pressed ? f.active : f.rest;
+  if (pressed) f.shotFlag = false;
+}
+
+export function nudge(game, dx) {
+  if (game.state !== 'playing' || game.rules.tilted) return 'ignored';
+  const ball = game.balls[0];
+  if (ball && !ball.onRamp) {
+    ball.vx += dx * 300;
+    ball.vy -= 100;
+  }
+  game.shake = 6;
+  const res = registerNudge(game.rules);
+  if (res === 'tilt') {
+    tiltOut(game);
+    return 'tilt';
+  }
+  if (res === 'warn') {
+    game.tiltFlash = 1.2;
+    return 'warn';
+  }
+  return 'ok';
+}
+
+function tiltOut(game) {
+  onTilt(game.rules);
+  game.stats.tilts += 1;
+  game.tiltFlash = 3;
+  drainBall(game, true);
+}
+
+// Is the ball resting on (or very near) a raised flipper — i.e. a live
+// catch the player is holding on purpose? Such a ball must never be
+// auto-nudged.
+function nearRaisedFlipper(game, ball) {
+  for (const f of game.table.flippers) {
+    if (Math.abs(f.angle - f.active) > 0.15) continue;
+    const tx = f.pivot.x + Math.cos(f.angle) * f.len;
+    const ty = f.pivot.y + Math.sin(f.angle) * f.len;
+    const c = closestOnSegment(ball.x, ball.y, f.pivot.x, f.pivot.y, tx, ty);
+    if (c.d2 < 40 * 40) return true;
+  }
+  return false;
+}
+
+function drainBall(game, tilted) {
+  game.balls = [];
+  game.stats.drains += 1;
+  onDrain(game.rules);
+  if (game.rules.ballsLeft > 0) {
+    game.state = 'ballEnd';
+    game.stateTimer = 0;
+  } else {
+    game.finalScore = game.rules.score;
+    const res = insertHigh(game.highs, 'YOU', game.finalScore);
+    game.highs = res.highs;
+    game.highRank = res.rank;
+    saveHighs(game.storage, game.highs);
+    game.state = 'gameOver';
+    game.stateTimer = 0;
+  }
+}
+
+// ---- per-substep physics ----
+
+function flipperSegment(f, angle) {
+  const tx = f.pivot.x + Math.cos(angle) * f.len;
+  const ty = f.pivot.y + Math.sin(angle) * f.len;
+  return { ax: f.pivot.x, ay: f.pivot.y, bx: tx, by: ty };
+}
+
+function stepFlippers(game, dt) {
+  for (const f of game.table.flippers) {
+    const prev = f.angle;
+    const speed = f.target === f.active ? FLIP_UP_SPEED : FLIP_DOWN_SPEED;
+    const diff = f.target - f.angle;
+    const maxStep = speed * dt;
+    if (Math.abs(diff) <= maxStep) f.angle = f.target;
+    else f.angle += Math.sign(diff) * maxStep;
+    f.omega = (f.angle - prev) / dt;
+    // When the flipper has settled back at rest, a new flip may count a shot.
+    if (!f.pressed && f.angle === f.rest) f.shotFlag = false;
+  }
+}
+
+function collideBallWalls(game, ball, p0x, p0y, p1x, p1y, dt) {
+  // Returns { x, y, vx, vy, hit } — the ball's corrected position/velocity.
+  let best = null;
+  const r = ball.r;
+  const consider = (hit, kind, ref) => {
+    if (!hit) return;
+    if (!best || hit.t < best.hit.t) best = { hit, kind, ref };
+  };
+  for (const w of game.table.walls) {
+    consider(sweptCircleSegment(p0x, p0y, p1x, p1y, r, w.ax, w.ay, w.bx, w.by), 'wall', w);
+  }
+  for (const g of game.table.oneWay) {
+    consider(
+      sweptCircleSegment(p0x, p0y, p1x, p1y, r, g.ax, g.ay, g.bx, g.by, g.blockSide),
+      'gate', g,
+    );
+  }
+  // Flippers: sample the segment at the substep's start and end angles.
+  for (const f of game.table.flippers) {
+    const prevAngle = f.angle - f.omega * dt;
+    for (const a of [prevAngle, f.angle]) {
+      const s = flipperSegment(f, a);
+      consider(
+        sweptCircleSegment(p0x, p0y, p1x, p1y, r + FLIPPER_HALF, s.ax, s.ay, s.bx, s.by),
+        'flipper', { flipper: f, angle: a },
+      );
+    }
+    // Pivot circle: the ball cannot slip behind the flipper.
+    const pc = circleCircle(p1x, p1y, r, f.pivot.x, f.pivot.y, 10);
+    if (pc) {
+      const hit = { t: 1, nx: pc.nx, ny: pc.ny };
+      if (!best || hit.t < best.hit.t) best = { hit, kind: 'pivot', ref: f };
+    }
+  }
+  if (!best) return { x: p1x, y: p1y, vx: ball.vx, vy: ball.vy, hit: false };
+  const { hit, kind, ref } = best;
+  // Contact position: the ball centre at first contact, pushed a hair out.
+  let cx = p0x + (p1x - p0x) * hit.t + hit.nx * 0.2;
+  let cy = p0y + (p1y - p0y) * hit.t + hit.ny * 0.2;
+  let vx = ball.vx;
+  let vy = ball.vy;
+  if (kind === 'flipper') {
+    const f = ref.flipper;
+    // Surface velocity of the flipper at the contact point.
+    const c = { x: cx, y: cy };
+    const dx = c.x - f.pivot.x;
+    const dy = c.y - f.pivot.y;
+    const d = Math.hypot(dx, dy);
+    const svx = -Math.sin(ref.angle) * f.omega * d;
+    const svy = Math.cos(ref.angle) * f.omega * d;
+    const rvx = vx - svx;
+    const rvy = vy - svy;
+    const r = reflect(rvx, rvy, hit.nx, hit.ny, WALL_REST);
+    vx = r.vx + svx;
+    vy = r.vy + svy;
+    ball.onFlipper = true;
+    // An intentional flipper shot extends the TIDE chain: the flipper is
+    // swinging up and the ball leaves it fast and upward.
+    if (!f.shotFlag && f.omega !== 0 && Math.abs(f.omega) > 6 && vy < -CHAIN_FLIP_MIN_UP) {
+      f.shotFlag = true;
+      onFlipperShot(game.rules);
+      game.stats.flipperShots += 1;
+    }
+  } else if (kind === 'wall' && ref.tag && ref.tag.startsWith('sling')) {
+    const sling = ref.tag === 'sling-left'
+      ? { x: 0.55, y: 0.83, side: 'left' }
+      : { x: -0.55, y: 0.83, side: 'right' };
+    const r = reflect(vx, vy, hit.nx, hit.ny, 0.4);
+    vx = r.vx + sling.x * SLING_FIRE;
+    vy = r.vy + sling.y * SLING_FIRE;
+    const now = game.time;
+    if (!game.table._slingCool || (now - (game.table._slingCool[sling.side] || 0)) > 0.2) {
+      game.table._slingCool = game.table._slingCool || {};
+      game.table._slingCool[sling.side] = now;
+      onSling(game.rules);
+      game.stats.slingHits += 1;
+      game.events.push({ time: now, text: '', kind: 'sling', side: sling.side });
+    }
+  } else {
+    const r = reflect(vx, vy, hit.nx, hit.ny, WALL_REST);
+    vx = r.vx;
+    vy = r.vy;
+  }
+  const capped = capSpeed(vx, vy, MAX_SPEED);
+  return { x: cx, y: cy, vx: capped.vx, vy: capped.vy, hit: true, kind };
+}
+
+function stepBall(game, ball, dt) {
+  ball.onFlipper = false;
+  if (ball.onRamp) {
+    const ride = ball.onRamp;
+    ride.t += dt / ride.ramp.rideTime;
+    if (ride.t >= 1) {
+      const ex = ride.ramp.exit;
+      ball.x = ex.x;
+      ball.y = ex.y;
+      ball.vx = ex.dir.x * 520;
+      ball.vy = ex.dir.y * 520;
+      ball.onRamp = null;
+    } else {
+      const p = pointAt(ride.ramp.path, ride.t * ride.ramp.path.total);
+      ball.x = p.x;
+      ball.y = p.y;
+      ball.z = Math.sin(Math.PI * ride.t) * 26; // raised: shadow offset in render
+      ball.vx = 0;
+      ball.vy = 0;
+    }
+    return;
+  }
+  ball.z = 0;
+  // Gravity + light rolling friction, then a capped free flight.
+  ball.vy += GRAVITY * dt;
+  const fr = Math.exp(-ROLL_FRICTION * dt);
+  ball.vx *= fr;
+  ball.vy *= fr;
+  const capped = capSpeed(ball.vx, ball.vy, MAX_SPEED);
+  ball.vx = capped.vx;
+  ball.vy = capped.vy;
+  const p0x = ball.x;
+  const p0y = ball.y;
+  const p1x = p0x + ball.vx * dt;
+  const p1y = p0y + ball.vy * dt;
+  const res = collideBallWalls(game, ball, p0x, p0y, p1x, p1y, dt);
+  ball.x = res.x;
+  ball.y = res.y;
+  ball.vx = res.vx;
+  ball.vy = res.vy;
+  ball.inLane = ball.x > game.table.plunger.laneLeft && ball.y > 160;
+
+  // Bumpers: fixed impulse, never accumulating without limit.
+  for (const b of game.table.bumpers) {
+    const hit = circleCircle(ball.x, ball.y, ball.r, b.x, b.y, b.r);
+    if (!hit) continue;
+    ball.x += hit.nx * (hit.depth + 0.1);
+    ball.y += hit.ny * (hit.depth + 0.1);
+    const vn = ball.vx * hit.nx + ball.vy * hit.ny;
+    if (vn < 0) {
+      const now = game.time;
+      ball.vx -= hit.nx * vn;
+      ball.vy -= hit.ny * vn;
+      ball.vx += hit.nx * BUMPER_FIRE;
+      ball.vy += hit.ny * BUMPER_FIRE;
+      if (now - (b.cool || 0) > 0.15) {
+        b.cool = now;
+        onBumper(game.rules);
+        game.stats.bumperHits += 1;
+        game.events.push({ time: now, text: '', kind: 'bumper', x: b.x, y: b.y });
+      }
+    }
+  }
+  // Lantern targets: circle colliders; a hit lights the lantern and feeds
+  // the chain. Restitution 0.5 so the ball bounces off the target.
+  for (let i = 0; i < game.table.targets.length; i++) {
+    const t = game.table.targets[i];
+    const hit = circleCircle(ball.x, ball.y, ball.r, t.x, t.y, t.r);
+    if (!hit) continue;
+    ball.x += hit.nx * (hit.depth + 0.1);
+    ball.y += hit.ny * (hit.depth + 0.1);
+    const vn = ball.vx * hit.nx + ball.vy * hit.ny;
+    if (vn < 0) {
+      const r = reflect(ball.vx, ball.vy, hit.nx, hit.ny, 0.5);
+      ball.vx = r.vx;
+      ball.vy = r.vy;
+      const now = game.time;
+      if (now - (t.cool || 0) > 0.25) {
+        t.cool = now;
+        onTargetHit(game.rules, i);
+        game.stats.targetHits += 1;
+        game.events.push({ time: now, text: '', kind: 'target', x: t.x, y: t.y });
+      }
+    }
+  }
+  // Ramp mouths: capture only when the ball is moving into the mouth with
+  // speed; otherwise the rim is a solid circle the ball bounces off.
+  for (const ramp of game.table.ramps) {
+    const m = ramp.mouth;
+    const dx = ball.x - m.x;
+    const dy = ball.y - m.y;
+    const d = Math.hypot(dx, dy);
+    if (d > m.r + ball.r) continue;
+    const into = ball.vx * m.dir.x + ball.vy * m.dir.y;
+    const speed = Math.hypot(ball.vx, ball.vy);
+    if (into > 120 && speed > 150) {
+      ball.onRamp = { ramp, t: 0 };
+      onRamp(game.rules, ramp.name);
+      game.stats.rampHits += 1;
+      game.events.push({ time: game.time, text: '', kind: 'ramp', name: ramp.name });
+      ball.x = m.x;
+      ball.y = m.y;
+      ball.vx = 0;
+      ball.vy = 0;
+      break;
+    }
+    // Rim bounce.
+    const hit = circleCircle(ball.x, ball.y, ball.r, m.x, m.y, m.r);
+    if (hit) {
+      ball.x += hit.nx * (hit.depth + 0.1);
+      ball.y += hit.ny * (hit.depth + 0.1);
+      const vn = ball.vx * hit.nx + ball.vy * hit.ny;
+      if (vn < 0) {
+        const r = reflect(ball.vx, ball.vy, hit.nx, hit.ny, 0.3);
+        ball.vx = r.vx;
+        ball.vy = r.vy;
+      }
+    }
+  }
+  // Kickback outlanes: a ball rolling down a lit outlane is fired back up.
+  if (game.rules.kickbackArmed && !game.rules.tilted) {
+    for (const kb of game.table.kickbacks) {
+      if (ball.x >= kb.x0 && ball.x <= kb.x1 && ball.y >= kb.y0 && ball.y <= kb.y1 && ball.vy > 50) {
+        ball.vx = kb.kick.x * 560;
+        ball.vy = kb.kick.y * 560;
+        onKickback(game.rules, kb.side);
+        game.events.push({ time: game.time, text: '', kind: 'kickback', side: kb.side });
+        break;
+      }
+    }
+  }
+  // Trail for the renderer (only while moving, only in play).
+  const speed = Math.hypot(ball.vx, ball.vy);
+  if (speed > 50 && game.state === 'playing') {
+    ball.trail.push({ x: ball.x, y: ball.y });
+    if (ball.trail.length > 16) ball.trail.shift();
+  } else if (ball.trail.length > 0) {
+    ball.trail.shift();
+  }
+  // Position-based stillness (robust against micro-bounce jitter: a ball
+  // resting on a floor jitters at 10-30 px/s, so a speed threshold alone
+  // never fires). A ball that stays within 8 px of one spot is stuck.
+  const rdx = ball.x - ball.restX;
+  const rdy = ball.y - ball.restY;
+  if (rdx * rdx + rdy * rdy < 64) ball.restTime += dt;
+  else {
+    ball.restX = ball.x;
+    ball.restY = ball.y;
+    ball.restTime = 0;
+  }
+  // A ball that fell back into the shooter lane and rests there during play
+  // is re-served, like a real machine returning the ball to the plunger.
+  if (game.state === 'playing' && ball.inLane && ball.restTime > 1.5) {
+    ball.restTime = 0;
+    game.rules.events.push({ time: game.rules.time, text: 'BALL BACK IN THE LANE — PLUNGE AGAIN', kind: 'info' });
+    game.state = 'serving';
+    game.plungerPower = 0;
+    game.plungerDir = 1;
+    ball.x = game.table.plunger.x;
+    ball.y = game.table.plunger.restY;
+    ball.vx = 0;
+    ball.vy = 0;
+    ball.trail = [];
+    ball.restX = ball.x;
+    ball.restY = ball.y;
+  } else if (game.state === 'playing' && ball.restTime > 3.5 && !nearRaisedFlipper(game, ball)) {
+    // Anti-stuck: a ball wedged somewhere (not a live catch on a raised
+    // flipper) gets an automatic nudge free.
+    ball.restTime = 0;
+    ball.vx += (Math.random() - 0.5) * 240;
+    ball.vy -= 280;
+    game.stats.autoNudges += 1;
+    game.events.push({ time: game.time, text: 'AUTO-NUDGE — BALL FREED', kind: 'auto' });
+  }
+  // Drain.
+  if (ball.y > game.table.drainY) {
+    drainBall(game, false);
+  }
+}
+
+// One fixed substep. input: { left, right } held flipper states.
+export function stepGame(game, input, dt = STEP) {
+  game.time += dt;
+  game.stats.steps += 1;
+  game.stats.simSeconds += dt;
+  if (game.shake > 0) game.shake = Math.max(0, game.shake - dt * 30);
+  if (game.tiltFlash > 0) game.tiltFlash = Math.max(0, game.tiltFlash - dt);
+  updateRules(game.rules, dt);
+  game.stats.maxChain = Math.max(game.stats.maxChain, game.rules.chain);
+
+  if (game.state === 'serving') {
+    // Plunger charge ping-pongs 0 -> 1 -> 0 while held (input handled by
+    // the caller through game.plungerHeld); the ball is held still.
+    if (game.plungerHeld) {
+      game.plungerPower += game.plungerDir * dt * 1.1;
+      if (game.plungerPower >= 1) {
+        game.plungerPower = 1;
+        game.plungerDir = -1;
+      } else if (game.plungerPower <= 0) {
+        game.plungerPower = 0;
+        game.plungerDir = 1;
+      }
+    }
+    return;
+  }
+  if (game.state === 'ballEnd') {
+    game.stateTimer += dt;
+    if (game.stateTimer > 1.2) serveBall(game);
+    return;
+  }
+  if (game.state !== 'playing') return;
+
+  // Sync flipper targets from held input (the keydown handler also sets them
+  // immediately, so the flip starts on the event, not on the next frame).
+  if (input) {
+    setFlipperTarget(game, 'left', !!input.left);
+    setFlipperTarget(game, 'right', !!input.right);
+  }
+  stepFlippers(game, dt);
+  for (const ball of [...game.balls]) {
+    stepBall(game, ball, dt);
+    if (game.balls.length === 0) break; // drained mid-step
+  }
+}
+
+function setFlipperTarget(game, side, pressed) {
+  const f = game.table.flippers.find((fl) => fl.side === side);
+  if (!f) return;
+  f.pressed = pressed;
+  f.target = pressed ? f.active : f.rest;
+}
+
+export { BALLS_PER_GAME };

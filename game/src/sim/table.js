@@ -1,0 +1,206 @@
+// table.js — Lantern Harbour Pinball table geometry (460 x 600 units).
+// All coordinates are in table space; the renderer scales them to the screen.
+// Layout (top to bottom): arched top, 3 lantern pop bumpers, 7 L-A-N-T-E-R-N
+// standup targets, 2 ramps (Pier left, Lighthouse right) as guided paths,
+// orbit-return guides, slingshots, inlane/outlane dividers, kickback outlanes,
+// plunger lane (right), 2 flippers, drain gap in the middle.
+// Pure data + builders, no DOM, so Node tests can import it.
+
+export const TABLE_W = 460;
+export const TABLE_H = 600;
+export const BALL_R = 10; // ~21 px on screen: the ball must read at contact-sheet size
+export const DRAIN_Y = 600;
+
+// Build the arched top wall: ellipse centre (230,140), rx 210, ry 115.
+function archSegments() {
+  const segs = [];
+  const N = 14;
+  let prev = null;
+  for (let i = 0; i <= N; i++) {
+    const th = Math.PI + (i / N) * Math.PI;
+    const x = 230 + 210 * Math.cos(th);
+    const y = 140 + 115 * Math.sin(th);
+    if (prev) segs.push({ ax: prev.x, ay: prev.y, bx: x, by: y });
+    prev = { x, y };
+  }
+  return segs;
+}
+
+// Sample a polyline path and precompute cumulative arc lengths.
+function buildPath(points) {
+  const pts = points.map((p) => ({ x: p[0], y: p[1] }));
+  const cum = [0];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    cum.push(total);
+  }
+  return { pts, cum, total };
+}
+
+function pointAt(path, s) {
+  const { pts, cum, total } = path;
+  const t = Math.max(0, Math.min(total, s));
+  let i = 1;
+  while (i < cum.length - 1 && cum[i] < t) i++;
+  const segLen = cum[i] - cum[i - 1] || 1;
+  const f = (t - cum[i - 1]) / segLen;
+  return {
+    x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * f,
+    y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * f,
+  };
+}
+
+function dirAt(path, s) {
+  const a = pointAt(path, Math.max(0, s - 4));
+  const b = pointAt(path, Math.min(path.total, s + 4));
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  return { x: dx / len, y: dy / len };
+}
+
+export function buildTable() {
+  const walls = [];
+  const oneWay = [];
+  const add = (ax, ay, bx, by, tag) => {
+    walls.push({ ax, ay, bx, by, tag: tag || null });
+  };
+
+  // Arched top.
+  for (const s of archSegments()) add(s.ax, s.ay, s.bx, s.by);
+  // Side walls.
+  add(20, 140, 20, 480);
+  add(440, 140, 440, 560);
+  // Outlane outer curves: left wall curves in to the drain, right side is
+  // bounded by the plunger divider (straight), so only the left curves.
+  add(20, 480, 45, 530);
+  add(45, 530, 70, 558);
+  add(70, 558, 90, 570);
+  // Orbit-return guides: keep a ball coming down the outer wall off the
+  // outlane and send it toward the slingshot / inlane instead. The right one
+  // ends at the plunger divider (x=408) — it must never cross the plunger
+  // lane, or a launched ball would bounce off it back down the lane.
+  add(20, 280, 95, 420);
+  add(408, 300, 365, 420);
+  // Lane dividers (outlane | inlane).
+  add(66, 435, 100, 540);
+  add(380, 435, 360, 540);
+  // Inlane guides: divider bottom -> flipper pivot.
+  add(100, 530, 150, 548);
+  add(360, 530, 310, 548);
+  // Slingshot faces (also solid walls; the kick is applied on contact).
+  add(96, 458, 150, 512, 'sling-left');
+  add(364, 458, 310, 512, 'sling-right');
+  // Plunger lane: divider and floor.
+  add(408, 170, 408, 560);
+  add(408, 560, 440, 560);
+
+  // One-way gate at the top of the plunger lane: a ball launched up the lane
+  // passes through; a ball on the playfield side cannot fall back into the
+  // lane. The segment's left normal (0.57, 0.83) points to the lane side
+  // (down-right), so the playfield side is the -normal side: blockSide = -1.
+  oneWay.push({ ax: 408, ay: 168, bx: 440, by: 146, blockSide: -1 });
+
+  // Pop bumpers sit in the mid-field triangle, in the ball's main traffic:
+  // a shot up the middle from the flippers passes straight through them.
+  // (First placed at the very top, y=105-135, the bot never reached them in
+  // 900 s — the target row and the arch kept the ball away — so they moved
+  // down into the play. They are still in the upper half of the table.)
+  const bumpers = [
+    { x: 140, y: 280, r: 22, name: 'Harbour Bell', cool: 0 },
+    { x: 230, y: 255, r: 22, name: 'Harbour Bell', cool: 0 },
+    { x: 320, y: 280, r: 22, name: 'Harbour Bell', cool: 0 },
+  ];
+
+  const letters = ['L', 'A', 'N', 'T', 'E', 'R', 'N'];
+  // Spacing 48: the gap between adjacent targets (48 - 2*13 = 22 px) is
+  // wider than the ball (20 px), so the ball can never wedge between two
+  // targets. (At spacing 45 the gap was 19 px < the ball, and the bot
+  // wedged there: 6,338 target hits and a 158M score in 900 s.)
+  const targets = letters.map((letter, i) => ({
+    x: 86 + i * 48,
+    y: 215,
+    r: 13,
+    letter,
+    lit: false,
+  }));
+
+  // Ramps: guided paths. The ball enters the mouth, rides the path with a
+  // raised shadow, and exits at the far end with the exit direction.
+  // The two ramps are deliberately SEPARATE humps: each peaks on its own
+  // half of the table (Pier ~x115-198, Lighthouse ~x262-345) with open
+  // playfield between them, and each has its own colour — Pier cool teal,
+  // Lighthouse warm red-orange. (The first version's two paths shared one
+  // apex at the top centre, so the two decks read as a single heart.)
+  const pierPath = buildPath([
+    [118, 330], [90, 270], [68, 195], [74, 125], [115, 95], [160, 92], [185, 120], [198, 165],
+  ]);
+  const lightPath = buildPath([
+    [342, 330], [370, 270], [392, 195], [386, 125], [345, 95], [300, 92], [275, 120], [262, 165],
+  ]);
+  const ramps = [
+    {
+      name: 'Pier Ramp',
+      mouth: { x: 118, y: 330, r: 24, dir: { x: -0.42, y: -0.9 } },
+      path: pierPath,
+      exit: { x: 198, y: 165, dir: { x: 0.55, y: 0.83 } },
+      rideTime: 0.85,
+      color: '#2ec4b6',
+    },
+    {
+      name: 'Lighthouse Ramp',
+      mouth: { x: 342, y: 330, r: 24, dir: { x: 0.42, y: -0.9 } },
+      path: lightPath,
+      exit: { x: 262, y: 165, dir: { x: -0.55, y: 0.83 } },
+      rideTime: 0.85,
+      color: '#e4572e',
+    },
+  ];
+
+  const flippers = [
+    {
+      side: 'left',
+      pivot: { x: 153, y: 548 },
+      len: 66,
+      rest: (26 * Math.PI) / 180,
+      active: (-26 * Math.PI) / 180,
+      angle: (26 * Math.PI) / 180,
+      target: (26 * Math.PI) / 180,
+      omega: 0,
+      pressed: false,
+      shotFlag: false,
+    },
+    {
+      side: 'right',
+      pivot: { x: 307, y: 548 },
+      len: 66,
+      rest: Math.PI - (26 * Math.PI) / 180,
+      active: Math.PI + (26 * Math.PI) / 180,
+      angle: Math.PI - (26 * Math.PI) / 180,
+      target: Math.PI - (26 * Math.PI) / 180,
+      omega: 0,
+      pressed: false,
+      shotFlag: false,
+    },
+  ];
+
+  return {
+    W: TABLE_W,
+    H: TABLE_H,
+    walls,
+    oneWay,
+    bumpers,
+    targets,
+    ramps,
+    flippers,
+    plunger: { x: 424, restY: 550, topY: 150, laneLeft: 408, laneRight: 440 },
+    kickbacks: [
+      { side: 'left', x0: 25, x1: 85, y0: 480, y1: 560, kick: { x: 0.25, y: -0.97 } },
+      { side: 'right', x0: 372, x1: 406, y0: 480, y1: 560, kick: { x: -0.25, y: -0.97 } },
+    ],
+    drainY: DRAIN_Y,
+  };
+}
+
+export { pointAt, dirAt };
