@@ -5,6 +5,7 @@
 // The renderer only reads the simulation state; it never mutates it, so a
 // future 3D renderer can read the same state. In frozen (screenshot) mode
 // every animation uses a fixed time so captures are deterministic.
+import { nextObjective, RANKS, rankProgress } from '../sim/rules.js';
 
 const W = 1280;
 const H = 720;
@@ -92,6 +93,26 @@ function drawTopBar(ctx, game) {
   rr(ctx, 1000, 8, 130, 40, 8);
   ctx.fill();
   text(ctx, `TIDE x${mult}`, 1065, 37, '800 24px system-ui, sans-serif', '#1a1206', 'center');
+  // Harbour rank, with a progress bar to the next rank — the visible
+  // progression, so a screenshot viewer sees the journey at once.
+  const rank = game.rules.rank;
+  const prog = rankProgress(game.rules.score);
+  ctx.fillStyle = C.panel2;
+  rr(ctx, 770, 8, 200, 40, 8);
+  ctx.fill();
+  ctx.strokeStyle = C.line;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  text(ctx, `RANK: ${RANKS[rank].name}`, 870, 27, '800 13px system-ui, sans-serif', C.gold, 'center');
+  ctx.fillStyle = '#1c2c47';
+  rr(ctx, 778, 34, 184, 6, 3);
+  ctx.fill();
+  if (prog > 0) {
+    ctx.fillStyle = C.teal;
+    rr(ctx, 778, 34, Math.max(6, 184 * prog), 6, 3);
+    ctx.fill();
+  }
+  text(ctx, rank >= RANKS.length - 1 ? 'TOP RANK' : `NEXT: ${RANKS[rank + 1].name}`, 870, 52, '700 9px system-ui, sans-serif', C.dim, 'center');
   // Balls left as small lantern dots.
   for (let i = 0; i < 3; i++) {
     const x = 1160 + i * 30;
@@ -134,21 +155,22 @@ function drawLeftPanel(ctx, game, t, frozen) {
     'Chain fades after 6 s with no hit.',
   ]);
   card(ctx, x, 204, w, 88, 'LANTERNS — L A N T E R N', [
-    'Light all 7 lantern targets for',
-    'the LANTERN BONUS (+100,000).',
-    'Lit lanterns reset after the bonus.',
+    'Light 4 to open the DOCK —',
+    'lock 3 balls there for FESTIVAL.',
+    'All 7 lit = BONUS +100,000.',
   ]);
-  card(ctx, x, 302, w, 88, 'RAMPS — 25,000 EACH', [
-    'PIER RAMP — left, teal.',
-    'LIGHTHOUSE RAMP — right, red.',
+  card(ctx, x, 302, w, 107, 'RAMPS + CULVERT', [
+    'PIER RAMP — left, teal. 25,000.',
+    'LIGHTHOUSE RAMP — right, red. 25,000.',
     'Two in a row re-light KICKBACK.',
+    'CULVERT — in one side, out the other. 15,000.',
   ]);
-  card(ctx, x, 400, w, 88, 'CONTROLS', [
-    'Z / — flippers    SPACE — plunger',
-    'N — nudge (3 fast = TILT)    P — pause',
-    'Mouse — start, play again, plunger.',
+  card(ctx, x, 419, w, 88, 'CONTROLS', [
+    'Z / Shift — left flipper · / . / Shift — right',
+    'Mouse: left/right click = flippers · touch a half',
+    'SPACE — plunger · N / arrows — nudge · P — pause',
   ]);
-  drawSkyline(ctx, x, 498, w, 166, t, frozen);
+  drawSkyline(ctx, x, 517, w, 147, t, frozen);
 }
 
 function drawSkyline(ctx, x, y, w, h, t, frozen) {
@@ -267,52 +289,106 @@ function drawRightPanel(ctx, game) {
     }
     text(ctx, letters[i], cx, 197, '800 13px system-ui, sans-serif', lit ? '#1a1206' : C.dim, 'center');
   }
-  // Chain meter.
-  text(ctx, 'CHAIN', x + 2, 236, '800 13px system-ui, sans-serif', C.gold);
-  const chain = game.rules.chain;
+  // OBJECTIVES — the three parallel tracks (TIDE chain, ball lock / dock,
+  // ramp rally), each with its own indicator, so the player must choose
+  // where to shoot. This is the "spinning plates" block.
+  const r = game.rules;
+  text(ctx, 'OBJECTIVES', x + 2, 228, '800 13px system-ui, sans-serif', C.gold);
+  // TIDE chain meter.
+  const chain = r.chain;
   const chainFrac = Math.min(1, chain / 10);
   ctx.fillStyle = '#1c2c47';
-  rr(ctx, x, 244, w, 16, 8);
+  rr(ctx, x, 236, w, 16, 8);
   ctx.fill();
   ctx.fillStyle = chain >= 10 ? C.red : chain >= 6 ? C.amber : C.teal;
   if (chainFrac > 0) {
-    rr(ctx, x, 244, Math.max(18, w * chainFrac), 16, 8);
+    rr(ctx, x, 236, Math.max(18, w * chainFrac), 16, 8);
     ctx.fill();
   }
   const chainText = chain >= 10
-    ? `MAX x5 — CHAIN ${chain} HITS`
-    : `${chain} HITS  —  NEXT x${nextMult(chain)} AT ${nextMultAt(chain)} HITS`;
-  text(ctx, chainText, x + 4, 276, '700 12px system-ui, sans-serif', C.text);
+    ? `TIDE x5 — CHAIN ${chain} HITS`
+    : `TIDE x${r.mult} — ${chain} HITS — NEXT x${nextMult(chain)} AT ${nextMultAt(chain)}`;
+  text(ctx, chainText, x + 4, 268, '700 12px system-ui, sans-serif', C.text);
+  // DOCK row: 3 lock slots + status.
+  text(ctx, 'DOCK', x + 2, 290, '800 13px system-ui, sans-serif', C.gold);
+  for (let i = 0; i < 3; i++) {
+    const cx = x + 24 + i * 40;
+    ctx.beginPath();
+    ctx.arc(cx, 306, 10, 0, Math.PI * 2);
+    if (i < r.lockedBalls) {
+      ctx.fillStyle = C.teal;
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#1c2c47';
+      ctx.fill();
+      ctx.strokeStyle = r.dockOpen ? C.teal : C.line;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
+  const toDock = 4 - r.lanterns.filter(Boolean).length;
+  const dockStatus = r.festival
+    ? 'FESTIVAL RUNNING'
+    : !r.dockOpen
+      ? `${toDock} MORE TARGET${toDock === 1 ? '' : 'S'} TO OPEN`
+      : `${r.lockedBalls}/3 LOCKED — SHOOT THE DOCK`;
+  text(ctx, dockStatus, x + 130, 310, '700 12px system-ui, sans-serif', r.dockOpen || r.festival ? C.teal : C.dim);
+  // RALLY row: 3 ramp pips + status.
+  text(ctx, 'RALLY', x + 2, 334, '800 13px system-ui, sans-serif', C.gold);
+  for (let i = 0; i < 3; i++) {
+    const cx = x + 24 + i * 40;
+    ctx.beginPath();
+    ctx.arc(cx, 350, 10, 0, Math.PI * 2);
+    if (r.rallyActive) {
+      ctx.fillStyle = C.red;
+      ctx.fill();
+    } else if (i < r.rampCombo) {
+      ctx.fillStyle = C.amber;
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#1c2c47';
+      ctx.fill();
+      ctx.strokeStyle = C.line;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
+  const rallyStatus = r.rallyActive
+    ? `RALLY! ${Math.max(1, Math.ceil(r.rallyUntil - r.time))}s — RAMPS x2`
+    : r.rampCombo > 0
+      ? `${r.rampCombo}/3 RAMPS — ${3 - r.rampCombo} MORE FOR RALLY`
+      : '3 RAMPS ON ONE BALL = RALLY';
+  text(ctx, rallyStatus, x + 130, 354, '700 12px system-ui, sans-serif', r.rallyActive ? C.red : C.dim);
   // Kickback status — hidden once the game is over: the centre overlay
   // owns the final table then, and the kickback is irrelevant.
   if (game.state !== 'gameOver') {
-    const kb = game.rules.kickbackArmed;
+    const kb = r.kickbackArmed;
     ctx.fillStyle = kb ? C.teal : '#2a3a55';
-    rr(ctx, x, 288, w, 30, 8);
+    rr(ctx, x, 374, w, 30, 8);
     ctx.fill();
-    text(ctx, kb ? 'KICKBACK READY — OUTLANE SAVE ARMED' : 'KICKBACK SPENT — 2 RAMPS TO RE-LIGHT', x + 14, 308, '700 12px system-ui, sans-serif', kb ? '#06231f' : C.dim);
+    text(ctx, kb ? 'KICKBACK READY — OUTLANE SAVE ARMED' : 'KICKBACK SPENT — 2 RAMPS TO RE-LIGHT', x + 14, 394, '700 12px system-ui, sans-serif', kb ? '#06231f' : C.dim);
   }
   // Plunger power bar (only while serving).
   if (game.state === 'serving') {
-    text(ctx, 'PLUNGER POWER', x + 2, 344, '800 13px system-ui, sans-serif', C.gold);
+    text(ctx, 'PLUNGER POWER', x + 2, 422, '800 13px system-ui, sans-serif', C.gold);
     ctx.fillStyle = '#1c2c47';
-    rr(ctx, x, 352, w, 22, 8);
+    rr(ctx, x, 430, w, 22, 8);
     ctx.fill();
     // Perfect zone 70-88%.
     ctx.fillStyle = 'rgba(46, 196, 182, 0.55)';
-    ctx.fillRect(x + w * 0.7, 352, w * 0.18, 22);
+    ctx.fillRect(x + w * 0.7, 430, w * 0.18, 22);
     ctx.fillStyle = C.amber;
     const pw = Math.max(6, w * game.plungerPower);
-    rr(ctx, x, 352, pw, 22, 8);
+    rr(ctx, x, 430, pw, 22, 8);
     ctx.fill();
-    text(ctx, 'HOLD SPACE — RELEASE IN THE GREEN FOR A SKILL SHOT', x + 4, 390, '700 11px system-ui, sans-serif', C.text);
+    text(ctx, 'HOLD SPACE — RELEASE IN THE GREEN FOR A SKILL SHOT', x + 4, 468, '700 11px system-ui, sans-serif', C.text);
   }
   // High scores — hidden on the game-over screen (the centre overlay
   // shows the same table there). While serving, the block sits lower so
   // the "HOLD SPACE" line and the HIGH SCORES heading read as separate
   // blocks instead of crowding each other.
   if (game.state !== 'gameOver') {
-    const hy = game.state === 'serving' ? 424 : 344;
+    const hy = game.state === 'serving' ? 490 : 422;
     text(ctx, 'HIGH SCORES', x + 2, hy, '800 13px system-ui, sans-serif', C.gold);
     game.highs.slice(0, 5).forEach((h, i) => {
       const yy = hy + 22 + i * 22;
@@ -341,12 +417,9 @@ function objectiveText(game) {
   if (game.state === 'title') return ['LANTERN HARBOUR', 'PRESS SPACE TO START'];
   if (game.state === 'gameOver') return ['GAME OVER', 'SEE THE FINAL TABLE'];
   if (game.state === 'serving') return ['SKILL SHOT', 'RELEASE IN THE GREEN'];
-  const lit = r.lanterns.filter(Boolean).length;
-  if (lit === 7) return ['ALL LANTERNS LIT', 'BONUS INCOMING'];
-  if (r.mult >= 5) return ['TIDE x5 — MAXIMUM', 'KEEP THE CHAIN ALIVE'];
-  if (r.mult >= 3) return [`CHAIN x${r.mult} — ${10 - r.chain} HITS TO x5`, `${lit}/7 LANTERNS LIT`];
-  if (r.mult >= 2) return [`CHAIN x${r.mult} — ${6 - r.chain} HITS TO x3`, `${lit}/7 LANTERNS LIT`];
-  return ['LIGHT ALL 7 LANTERNS', `${lit}/7 LIT — 3 HITS TO x2`];
+  // The dot-matrix always states the next step, whatever the player is
+  // doing — the rules are never only in a help screen.
+  return nextObjective(r);
 }
 
 function drawTable(ctx, game, t, ui) {
@@ -406,6 +479,8 @@ function drawTable(ctx, game, t, ui) {
   // (No apron logo on the playfield: it collided with the DRAIN label.)
 
   drawRamps(ctx, table, t, ui.frozen);
+  drawDock(ctx, table, game, t, ui.frozen);
+  drawCulverts(ctx, table, game, t, ui.frozen);
   drawWalls(ctx, table);
   drawBumpers(ctx, table, t, ui.frozen);
   drawTargets(ctx, table, t);
@@ -488,6 +563,113 @@ function drawRamps(ctx, table, t, frozen) {
     ctx.lineWidth = 1.5;
     ctx.stroke();
     text(ctx, short, ramp.mouth.x + shift, my, '800 11px system-ui, sans-serif', ramp.color, 'center');
+  }
+}
+
+// The DOCK (phase C): a circular basin in the open centre of the table.
+// It opens when 4 lanterns are lit; a ball that enters it is locked
+// there (drawn as a small ball inside the basin) and a fresh ball is
+// served. Locking 3 balls starts the Lantern Festival. A closed dock is
+// flush with the playfield (a dim ring), an open one glows teal.
+function drawDock(ctx, table, game, t, frozen) {
+  const d = table.dock;
+  const r = game.rules;
+  const open = r.dockOpen && !r.festival;
+  ctx.beginPath();
+  ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+  ctx.fillStyle = '#0a1a2e';
+  ctx.fill();
+  ctx.save();
+  if (open) {
+    ctx.shadowColor = C.teal;
+    ctx.shadowBlur = frozen ? 10 : 10 + 6 * Math.sin(t * 4);
+  }
+  ctx.beginPath();
+  ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+  ctx.strokeStyle = open ? C.teal : (r.festival ? C.gold : '#3a5a7a');
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.restore();
+  // Locked balls, fanned inside the basin. During the Festival the three
+  // locked balls are released onto the table, so the basin is empty then
+  // (lockedBalls stays 3 until endFestival resets it).
+  const inDock = r.festival ? 0 : r.lockedBalls;
+  for (let i = 0; i < inDock; i++) {
+    const a = -Math.PI / 2 + (i - 1) * 0.9;
+    const bx = d.x + Math.cos(a) * 8;
+    const by = d.y + Math.sin(a) * 8;
+    ctx.beginPath();
+    ctx.arc(bx, by, 6, 0, Math.PI * 2);
+    ctx.fillStyle = '#f8f8f8';
+    ctx.fill();
+    ctx.strokeStyle = '#1a2436';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  // Label above the basin.
+  const label = r.festival ? 'FESTIVAL' : open ? 'DOCK OPEN' : 'DOCK';
+  ctx.font = '800 10px system-ui, sans-serif';
+  const w = ctx.measureText(label).width + 12;
+  ctx.fillStyle = 'rgba(7,13,31,0.85)';
+  rr(ctx, d.x - w / 2, d.y - d.r - 22, w, 15, 7);
+  ctx.fill();
+  ctx.strokeStyle = open ? C.teal : C.line;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  text(ctx, label, d.x, d.y - d.r - 11, '800 10px system-ui, sans-serif', open ? C.teal : C.dim, 'center');
+}
+
+// The CULVERT (phase C): a wormhole-style water culvert with two mouths
+// low on the table. A ball entering one mouth vanishes and pops out of the
+// other — the surprise entry. The faint dashed pipe between the mouths
+// hints that they are connected. The exit flash is an expanding ring at
+// the mouth the ball just popped out of.
+function drawCulverts(ctx, table, game, t, frozen) {
+  const [a, b] = table.culverts;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(46,196,182,0.2)';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  ctx.restore();
+  for (const m of table.culverts) {
+    const pulse = frozen ? 0.5 : 0.5 + 0.5 * Math.sin(t * 3);
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+    ctx.fillStyle = '#06121f';
+    ctx.fill();
+    ctx.save();
+    ctx.shadowColor = C.teal;
+    ctx.shadowBlur = 8 + 6 * pulse;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+    ctx.strokeStyle = C.teal;
+    ctx.globalAlpha = 0.55 + 0.35 * pulse;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+    // Grate bars.
+    ctx.strokeStyle = '#2a4a66';
+    ctx.lineWidth = 2;
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(m.x - 10, m.y + i * 6);
+      ctx.lineTo(m.x + 10, m.y + i * 6);
+      ctx.stroke();
+    }
+    text(ctx, 'CULVERT', m.x, m.y + m.r + 14, '800 10px system-ui, sans-serif', C.teal, 'center');
+  }
+  const fl = table._culvertFlash;
+  if (fl && (frozen || game.time - fl.at < 0.6)) {
+    const f = frozen ? 0.6 : Math.min(1, (game.time - fl.at) / 0.6);
+    ctx.beginPath();
+    ctx.arc(fl.x, fl.y, 14 + f * 26, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(46,196,182,${0.9 * (1 - f)})`;
+    ctx.lineWidth = 4;
+    ctx.stroke();
   }
 }
 
@@ -661,6 +843,23 @@ function drawFlippers(ctx, table) {
 
 function drawBalls(ctx, game) {
   for (const ball of game.balls) {
+    // A ball inside the culvert is hidden in the pipe: draw a teal swirl
+    // at the mouth it entered instead, so the viewer sees where it went.
+    if (ball.inCulvert) {
+      const m = game.table.culverts.find((c) => c.side === ball.inCulvert);
+      if (m) {
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, 9, 0, Math.PI * 2);
+        ctx.strokeStyle = C.teal;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = C.teal;
+        ctx.fill();
+      }
+      continue;
+    }
     // Trail (only while the chain is alive — the TIDE light trail).
     // Brighter and larger than the first version so the ball's path reads
     // at contact-sheet size.
@@ -715,13 +914,27 @@ function drawTicker(ctx, game, t, frozen) {
   ctx.fillRect(0, H - TICKER_H, W, TICKER_H);
   ctx.fillStyle = C.line;
   ctx.fillRect(0, H - TICKER_H, W, 2);
-  const recent = game.rules.events.slice(-4).map((e) => e.text).filter(Boolean);
-  const tips = [
-    'TIP: RAMP COMBOS RE-LIGHT THE KICKBACK',
-    'TIP: BUMPERS DO NOT BUILD THE CHAIN',
-    'TIP: HOLD A FLIPPER TO CATCH THE BALL LIVE',
-  ];
-  const items = recent.length ? recent : tips;
+  // What the ticker says: recent rule events while the game is talking,
+  // and current-objective guidance when the player has been idle for 8 s
+  // (no rule event in that time) — the ticker becomes the teacher when
+  // the player is not acting, so the rules are never only in a help card.
+  const now = game.rules.time;
+  const last = game.rules.events.length
+    ? game.rules.events[game.rules.events.length - 1].time
+    : -99;
+  const idle = game.state === 'playing' && now - last > 8;
+  let items;
+  if (idle) {
+    const obj = nextObjective(game.rules);
+    items = [`NEXT: ${obj[0]}`, obj[1]];
+  } else {
+    const recent = game.rules.events.slice(-4).map((e) => e.text).filter(Boolean);
+    items = recent.length ? recent : [
+      'TIP: RAMP COMBOS RE-LIGHT THE KICKBACK',
+      'TIP: BUMPERS DO NOT BUILD THE CHAIN',
+      'TIP: HOLD A FLIPPER TO CATCH THE BALL LIVE',
+    ];
+  }
   const msg = items.join('   •   ') + '   •   ';
   ctx.font = '700 15px system-ui, sans-serif';
   const w = ctx.measureText(msg).width;
@@ -762,8 +975,9 @@ function drawOverlays(ctx, game, t, ui) {
     rr(ctx, 520, 360, 240, 54, 12);
     ctx.fill();
     text(ctx, 'START GAME', 640, 396, '800 22px system-ui, sans-serif', '#1a1206', 'center');
-    text(ctx, 'Z / — flippers      SPACE — plunger      N — nudge      P — pause', 640, 448, '400 16px system-ui, sans-serif', C.text, 'center');
-    text(ctx, 'or click START', 640, 474, '400 14px system-ui, sans-serif', C.dim, 'center');
+    text(ctx, 'Z / Shift — left flipper      / . / Shift — right flipper', 640, 444, '400 16px system-ui, sans-serif', C.text, 'center');
+    text(ctx, 'Left / right click or touch a table half — flippers      SPACE — plunger', 640, 468, '400 16px system-ui, sans-serif', C.text, 'center');
+    text(ctx, 'N / arrows — nudge      P — pause      or click START', 640, 492, '400 14px system-ui, sans-serif', C.dim, 'center');
   } else if (game.state === 'gameOver') {
     ctx.fillStyle = 'rgba(4,8,18,0.55)';
     ctx.fillRect(0, 0, W, H);
@@ -775,7 +989,9 @@ function drawOverlays(ctx, game, t, ui) {
     // The panel top sits 35px lower than the first version (y 167, not
     // 132) so it no longer clips the PIER/LIGHTHOUSE RAMP peak tags
     // (screen y~121-142); the inside is tightened to the same bottom
-    // (y 500) so PLAY AGAIN below it does not move.
+    // (y 500) so PLAY AGAIN below it does not move. Phase C adds a
+    // HARBOUR RANK line under the score; the NEW HIGH SCORE line moves
+    // to 360 and the table rows start at 386.
     ctx.fillStyle = C.panel;
     rr(ctx, 440, 167, 400, 333, 12);
     ctx.fill();
@@ -785,14 +1001,15 @@ function drawOverlays(ctx, game, t, ui) {
     text(ctx, 'GAME OVER', 640, 222, '800 56px system-ui, sans-serif', C.gold, 'center');
     text(ctx, 'FINAL SCORE', 640, 262, '700 14px system-ui, sans-serif', C.dim, 'center');
     text(ctx, fmt(game.finalScore), 640, 306, '800 44px system-ui, sans-serif', C.text, 'center');
+    text(ctx, `HARBOUR RANK: ${RANKS[game.rules.rank].name}`, 640, 336, '800 18px system-ui, sans-serif', C.gold, 'center');
     if (game.highRank >= 0) {
       // Smaller than the first version (18px -> 14px): the line is a
       // footnote under the score now, not a second headline.
-      text(ctx, `NEW HIGH SCORE — #${game.highRank + 1} ON THE TABLE!`, 640, 338, '800 14px system-ui, sans-serif', C.teal, 'center');
+      text(ctx, `NEW HIGH SCORE — #${game.highRank + 1} ON THE TABLE!`, 640, 360, '800 14px system-ui, sans-serif', C.teal, 'center');
     }
     // High-score table (rows sit on the same opaque panel).
     game.highs.slice(0, 5).forEach((h, i) => {
-      const yy = 380 + i * 25;
+      const yy = 386 + i * 24;
       const isYou = game.highRank === i;
       text(ctx, `${i + 1}.`, 494, yy, '700 16px system-ui, sans-serif', isYou ? C.gold : C.dim);
       text(ctx, h.name, 524, yy, '700 16px system-ui, sans-serif', isYou ? C.gold : C.text);
@@ -812,15 +1029,18 @@ function drawOverlays(ctx, game, t, ui) {
     text(ctx, 'PAUSED', 640, 350, '800 48px system-ui, sans-serif', C.text, 'center');
     text(ctx, 'Press P to resume', 640, 390, '400 18px system-ui, sans-serif', C.dim, 'center');
   }
-  if (game.rules.tilted || game.tiltFlash > 0) {
-    const a = game.rules.tilted ? 1 : Math.min(1, game.tiltFlash);
+  if (game.rules.tilted) {
+    // Full TILT: red overlay + big TILT!, and the flippers go dead.
     ctx.save();
-    ctx.globalAlpha = a;
     ctx.fillStyle = 'rgba(180,20,10,0.35)';
     ctx.fillRect(0, 0, W, H);
     text(ctx, 'TILT!', 640, 350, '800 72px system-ui, sans-serif', '#ff6a55', 'center');
     ctx.restore();
-  } else if (game.tiltFlash > 0 && !game.rules.tilted) {
+  } else if (game.tiltFlash > 0) {
+    // A warning only: a single line, no red overlay. (The first version's
+    // `if (tilted || tiltFlash > 0)` caught every tiltFlash, so this
+    // warning branch was unreachable and a mere warning showed the full
+    // red TILT overlay.)
     text(ctx, 'TILT WARNING — EASY ON THE NUDGE', 640, 120, '800 20px system-ui, sans-serif', '#ff6a55', 'center');
   }
 }

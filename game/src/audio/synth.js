@@ -80,6 +80,22 @@ export function createSynth() {
       });
     },
     skill() { this.tone(784, 0.1, 'triangle', 0.35); this.tone(1046, 0.18, 'triangle', 0.3); },
+    // Phase C: ball lock (a soft click + rising tone), Festival fanfare,
+    // culvert whoosh (the ball vanishes down the pipe), Rally arpeggio,
+    // rank-up two-note.
+    lock() { this.noise(0.05, 0.15, 1800); this.tone(520, 0.1, 'triangle', 0.35, 780); },
+    festival() {
+      [523, 659, 784, 1046, 1318].forEach((f, i) => {
+        setTimeout(() => this.tone(f, 0.18, 'triangle', 0.35), i * 80);
+      });
+    },
+    culvert() { this.noise(0.3, 0.3, 600); this.tone(880, 0.25, 'sine', 0.25, 220); },
+    rally() {
+      [660, 880, 1108].forEach((f, i) => {
+        setTimeout(() => this.tone(f, 0.12, 'triangle', 0.32), i * 60);
+      });
+    },
+    rank() { this.tone(784, 0.15, 'triangle', 0.35); setTimeout(() => this.tone(1174, 0.3, 'triangle', 0.3), 120); },
     tilt() { this.tone(140, 0.5, 'sawtooth', 0.3, 60); },
     start() { this.tone(392, 0.1, 'triangle', 0.3); this.tone(523, 0.14, 'triangle', 0.3); },
   };

@@ -212,3 +212,106 @@ All 1280×720, JPEG q85, each ≤256 KiB. Checklist:
 - Verified: Playwright 0 console errors; tunnel 4/4; bot 900s ALL PASS
   (12 games, 35 drains, no NaN/escape/hang, worst step 33ms); main.ts
   twice byte-identical; dossier 826,964 bytes.
+
+## Phase C (9/12 16:26–17:00) — ball-lock Festival, wormhole, Harbour ranks, parallel objectives, rule guidance + right-flipper fix
+- 1. BALL LOCK → FESTIVAL (rules.js, sim.js, table.js, renderer.js): 4 lanterns
+  open a DOCK basin in the open centre of the table (230,340), below the
+  bumpers and above the slings, between the two culvert mouths. A ball whose
+  centre enters the open dock is locked (drawn in the basin, shown in the
+  HUD DOCK row as 1/3 slots) and a fresh ball is served — no ball lost.
+  3 locks start the LANTERN FESTIVAL: 3 balls released from the dock in
+  three directions, x2 points on top of TIDE, 4 s ball save at the start
+  (a drained Festival ball drops back in from the dock), ends at 1 ball
+  (dock closes, lanterns reset) or as a normal drain if the last ball goes.
+  No ball-ball collision (sim has none); TIDE still counts. The closed dock
+  is flush with the playfield (no collision), so it never blocks the centre.
+  Two bugs found and fixed while testing: (a) the first dock was a solid
+  rim collider — the rim pushed the ball out to d=30 while capture needed
+  d<18, and the ball moves at most 5.8 px/substep, so the dock was
+  unreachable (bot: 0 locks in 900 s); (b) the first dock position, top
+  middle (230,140) between the ramp peaks, was unreachable even with a
+  working rim — the middle target (230,215) and middle bumper (230,255)
+  block the centre shot, the ramp exits point away from it, the orbit goes
+  around it. Moved to (230,340), in the ball's main traffic. New test
+  tests/dock.test.mjs: 12/12 PASS (closed dock no lock, lock serves a fresh
+  ball, 3rd lock starts Festival with 3 balls, save window, Festival ends
+  at 1 ball, drains cost no ball). Bot 900 s now: 15 locks, 3 festivals.
+- 2. WORMHOLE / CULVERT (table.js, sim.js, renderer.js): two mouths at
+  (110,395) and (350,395), low on the table under each ramp, joined by a
+  faint dashed pipe line. A ball falling into a mouth (vy>120, speed>150)
+  is swallowed, hidden 0.5 s, pops out of the other mouth (vx ±190,
+  vy 320) with an expanding flash ring; otherwise the rim is solid
+  (restitution 0.3). 0.8 s post-exit cooldown stops immediate re-swallow.
+  Feeds the TIDE chain like a ramp, pays 15,000 x mult. A ball in the pipe
+  is drawn as a teal swirl at the entry mouth. Bot 900 s: 67 culvert hits.
+- 3. HARBOUR RANKS (rules.js, renderer.js): Deckhand 0, Mate 150,000, Pilot
+  400,000, Harbour Master 800,000. Top-bar pill shows the current rank +
+  a progress bar to the next rank; rank-up pushes a ticker event. Game-over
+  panel adds a "HARBOUR RANK: PILOT" line under the score (NEW HIGH SCORE
+  moves to 360, table rows start 386 at 24 px). Bot reached max rank 3
+  (Harbour Master), 3 rank-ups in 900 s.
+- 4. TEACH THE RULES (rules.js nextObjective, renderer.js): the dot-matrix
+  always states the next step (Festival > dock lock > dock opening > chain,
+  line 2 names the parallel track, lines shortened to fit 346 px). The
+  ticker switches to objective guidance when no rule event has fired for
+  8 s; otherwise it shows recent events, with generic tips only before play.
+- 5. PARALLEL OBJECTIVES (renderer.js right panel): an OBJECTIVES block
+  with three rows — TIDE chain bar + "NEXT xN AT M", DOCK 3 lock slots +
+  status, RALLY 3 ramp pips + status — plus the existing lantern dots and
+  kickback chip. Ramp Rally: 3 ramps on one ball starts a 15 s Rally,
+  every ramp during it pays double (50,000 x mult), one Rally per ball,
+  counter resets on drain. The 2-ramp kickback re-light is unchanged.
+- 6. PHYSICS IN RANGE (sim.js, renderer.js): no change to MAX_SPEED (1400),
+  gravity or restitution. Nudge shake 6 -> 8. TILT warning bug fixed: the
+  renderer's `else if (tiltFlash > 0 && !tilted)` branch was unreachable
+  because the preceding `if (tilted || tiltFlash > 0)` caught every
+  tiltFlash — a mere warning showed the full red TILT overlay. Now the
+  full overlay shows only when tilted, the warning is a single line.
+  Anti-stuck still fires (bot: 54 auto-nudges in 900 s). Bot avg ball time
+  24.4 s (up from ~18 s — Festival multiball keeps balls alive longer),
+  still far from Space Cadet's punishing 5–15 s.
+- RIGHT-FLIPPER FIX (input.js, main.js, renderer.js, README.md, capture.mjs):
+  Tien reported the right flipper dead on his setup (only Z worked). The
+  right flipper was bound only to e.code === 'Slash', which his keyboard /
+  layout / IME never reports (and on his external keyboard '/' is
+  NumpadDivide). Now each side matches on BOTH e.code and e.key, with
+  per-side held-key sets: left = KeyZ / key z/Z / ShiftLeft; right = Slash /
+  key '/' / NumpadDivide / Period / key '.' / NumpadDecimal / ShiftRight.
+  Mouse: left button = left flipper, right button = right flipper, anywhere
+  on the table, while held (context menu suppressed on the canvas so
+  right-click flips instead of opening it). Touch/pen: hold the left/right
+  half of the table. Plunger-lane drag keeps priority (a press starting in
+  the lane is a plunger drag, never a flipper). A pointer press during play
+  is a flipper, never a nudge — nudge stays on keys only (N, ArrowLeft,
+  ArrowRight). Controls text updated in the CONTROLS card, title overlay
+  and README. Headless check in capture.mjs (window.__game handle added in
+  main.js): all 6 keys + both mouse buttons + both touch halves engage and
+  release the correct flipper, contextmenu is suppressed, plunger drag
+  launches. Phone/mobile is NOT a priority (desktop-only bounty): the touch
+  flipper stays because it comes free with the pointer-events handler, and
+  is covered by the synthetic pointer-event check above — no phone viewport
+  testing, no phone layout changes.
+- Sounds (synth.js, main.js): lock(), festival() fanfare, culvert() whoosh,
+  rally() arpeggio, rank() two-note; wired to the 'dock'/'festival'/
+  'rally'/'rank' rule events and the 'culvert' sim event.
+- Screenshots re-staged (shots.js): 1 = dock open, 1 ball locked, TIDE x3,
+  ball caught live on left flipper; 2 = Festival multiball, 3 balls, x2,
+  TIDE x5; 3 = wormhole moment, ball just exited the right culvert mouth
+  with flash (ball moved clear of the CULVERT label after the first capture
+  showed it overlapping the label); 4 = game over, rank PILOT + high-score
+  table. All 4 read by Pip: ball, flippers, bumpers, ramps, drain, score,
+  dock, rank, wormhole all visible.
+- Verified: Playwright 1280x720, 0 console errors, 0 failed requests,
+  0 off-origin requests; tunnel 4/4; bot 900 s ALL PASS (12 games, 57 balls
+  served, 34 drains, avg ball 24.4 s, 15 locks, 3 festivals, 67 culvert
+  hits, max chain 40, 54 auto-nudges, 0 tilts, worst step 42 ms); dock
+  12/12; flipper input check ALL PASS; plunger drag launches; main.ts
+  twice byte-identical; dossier 946,054 bytes (under 1,572,864);
+  0 rmSync in main.ts; 0 network refs in game/.
+- Weaknesses seen in the new screenshots: (1) the ball is still the
+  smallest element in every frame — in shot 3 it reads mainly through its
+  glow + flash + trail, not its size; (2) the locked ball in the dock
+  (shot 1) is a small white dot inside the basin — visible, but subtle at
+  contact-sheet size; (3) shot 2's Festival reads as 3 balls only if the
+  viewer finds all three — the mid-table ball is small and the ramp ball
+  sits on the red ramp band.

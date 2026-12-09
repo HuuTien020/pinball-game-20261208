@@ -69,10 +69,10 @@ function serve() {
 }
 
 const SHOTS = [
-  { n: 1, name: '1-cover.jpg', label: 'mid-game TIDE x3' },
-  { n: 2, name: '2-action.jpg', label: 'chain x5, 5 lanterns lit' },
-  { n: 3, name: '3-skillshot.jpg', label: 'skill shot, power bar' },
-  { n: 4, name: '4-end.jpg', label: 'game over + high scores' },
+  { n: 1, name: '1-cover.jpg', label: 'TIDE x3, dock open, 1 ball locked' },
+  { n: 2, name: '2-action.jpg', label: 'Lantern Festival multiball, 3 balls, x2' },
+  { n: 3, name: '3-skillshot.jpg', label: 'culvert wormhole, ball out the other side' },
+  { n: 4, name: '4-end.jpg', label: 'game over, rank Pilot + high scores' },
 ];
 
 async function main() {
@@ -109,6 +109,125 @@ async function main() {
       await page.waitForTimeout(120);
       await page.keyboard.press('Slash');
       await page.waitForTimeout(120);
+    }
+    // ---- flipper input check: every key, mouse button, touch half ----
+    // The game is in 'playing' state after the plunge above. Each input
+    // must engage the correct flipper (pressed + target = active) and
+    // release it on key/button/pointer up, without touching the other side.
+    const flipperFails = [];
+    async function flipperState() {
+      return page.evaluate(() => {
+        const f = window.__game.table.flippers;
+        return {
+          left: { pressed: f[0].pressed, target: f[0].target, active: f[0].active },
+          right: { pressed: f[1].pressed, target: f[1].target, active: f[1].active },
+        };
+      });
+    }
+    async function checkKey(code, side, label) {
+      await page.keyboard.down(code);
+      await page.waitForTimeout(120);
+      let s = await flipperState();
+      const other = side === 'left' ? 'right' : 'left';
+      if (!(s[side].pressed && s[side].target === s[side].active)) {
+        flipperFails.push(`${label}: down did not engage ${side} (pressed=${s[side].pressed})`);
+      }
+      if (s[other].pressed) flipperFails.push(`${label}: down also engaged ${other}`);
+      await page.keyboard.up(code);
+      await page.waitForTimeout(60);
+      s = await flipperState();
+      if (s[side].pressed) flipperFails.push(`${label}: up did not release ${side}`);
+    }
+    await checkKey('KeyZ', 'left', 'KeyZ');
+    await checkKey('ShiftLeft', 'left', 'ShiftLeft');
+    await checkKey('Slash', 'right', 'Slash');
+    await checkKey('Period', 'right', 'Period');
+    await checkKey('ShiftRight', 'right', 'ShiftRight');
+    await checkKey('NumpadDivide', 'right', 'NumpadDivide');
+    // The ball can drain while the key checks run, leaving the game in
+    // 'ballEnd'/'serving' (pointer flippers only work in 'playing').
+    // Bring it back to 'playing' before a pointer check.
+    async function ensurePlaying() {
+      for (let i = 0; i < 20; i++) {
+        const st = await page.evaluate(() => window.__game.state);
+        if (st === 'playing') return true;
+        if (st === 'title' || st === 'gameOver') await page.keyboard.press('Space');
+        else if (st === 'serving') {
+          await page.keyboard.down('Space');
+          await page.waitForTimeout(400);
+          await page.keyboard.up('Space');
+        } else if (st === 'ballEnd') {
+          await page.waitForTimeout(1300);
+        }
+        await page.waitForTimeout(300);
+      }
+      return false;
+    }
+    // Mouse buttons: left button = left flipper, right button = right
+    // flipper, wherever on the table (the table centre is screen ~640,400).
+    async function checkMouse(button, side, label) {
+      if (!(await ensurePlaying())) { flipperFails.push(`${label}: could not reach playing state`); return; }
+      await page.mouse.move(640, 400);
+      await page.mouse.down({ button });
+      await page.waitForTimeout(120);
+      let s = await flipperState();
+      if (!s[side].pressed) flipperFails.push(`${label}: mousedown did not engage ${side}`);
+      await page.mouse.up({ button });
+      await page.waitForTimeout(60);
+      s = await flipperState();
+      if (s[side].pressed) flipperFails.push(`${label}: mouseup did not release ${side}`);
+    }
+    await checkMouse('left', 'left', 'mouse left');
+    await checkMouse('right', 'right', 'mouse right');
+    // Context menu suppressed on the canvas (right-click must flip, not
+    // open a menu).
+    const ctxPrevented = await page.evaluate(() => {
+      const c = document.getElementById('game');
+      const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      c.dispatchEvent(e);
+      return e.defaultPrevented;
+    });
+    if (!ctxPrevented) flipperFails.push('contextmenu not prevented on canvas');
+    // Touch / pen: press on a table half flips that side (synthetic
+    // pointer events; the canvas setPointerCapture is guarded for these).
+    async function checkTouch(clientX, side, label) {
+      if (!(await ensurePlaying())) { flipperFails.push(`${label}: could not reach playing state`); return; }
+      const r = await page.evaluate(({ cx, idx }) => {
+        const c = document.getElementById('game');
+        c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 99, pointerType: 'touch', clientX: cx, clientY: 400, button: 0 }));
+        const pressed = window.__game.table.flippers[idx].pressed;
+        c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 99, pointerType: 'touch', clientX: cx, clientY: 400, button: 0 }));
+        const released = !window.__game.table.flippers[idx].pressed;
+        return { pressed, released };
+      }, { cx: clientX, idx: side === 'left' ? 0 : 1 });
+      if (!r.pressed) flipperFails.push(`${label}: touch down did not engage ${side}`);
+      if (!r.released) flipperFails.push(`${label}: touch up did not release ${side}`);
+    }
+    await checkTouch(500, 'left', 'touch left half');
+    await checkTouch(780, 'right', 'touch right half');
+    console.log('flipper input check:');
+    if (flipperFails.length) {
+      for (const f of flipperFails) console.log(`    FAIL ${f}`);
+      failures.push(...flipperFails.map((f) => `flipper: ${f}`));
+    } else {
+      console.log('  keys Z/ShiftLeft/Slash/Period/ShiftRight/NumpadDivide, mouse left/right, touch halves, contextmenu suppressed — all engage + release the correct flipper');
+    }
+    // Plunger-lane drag (mouse): reload for a fresh serving state, then
+    // drag down the lane (screen x ~840, y 500 -> 600 = power ~0.81).
+    await page.goto(`http://localhost:${PORT}/index.html`, { waitUntil: 'load' });
+    await page.waitForTimeout(800);
+    await page.keyboard.press('Space'); // start -> serving
+    await page.waitForTimeout(300);
+    const servingBefore = await page.evaluate(() => window.__game.state);
+    await page.mouse.move(840, 500);
+    await page.mouse.down();
+    await page.mouse.move(840, 600, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const dragLaunched = await page.evaluate(() => window.__game.state === 'playing');
+    console.log(`plunger drag check: serving=${servingBefore} launched=${dragLaunched}`);
+    if (servingBefore !== 'serving' || !dragLaunched) {
+      failures.push(`plunger-lane mouse drag did not launch the ball (serving=${servingBefore} launched=${dragLaunched})`);
     }
     await page.waitForTimeout(2000);
     const state = await page.evaluate(() => {

@@ -18,12 +18,16 @@ not a defect) and open `game/index.html` in desktop Chrome:
 node serve.ts   # serves game/ at http://localhost:8080
 ```
 
-- **Z** left flipper, **/** right flipper — flippers snap in ~70 ms and hold
-  for a live catch.
+- **Z** or **left Shift** — left flipper; **/**, **.** (or numpad **/**),
+  or **right Shift** — right flipper. Flippers snap in ~70 ms and hold for
+  a live catch. **Left / right mouse click** also flips (right-click never
+  opens a menu on the table); on touch, hold the left / right half of the
+  table to flip that side.
 - **Space** plunger: hold to charge, release to launch (release in the green
-  zone for a skill shot).
-- **N** nudge (3 fast nudges = TILT), **P** pause, mouse to start / play
-  again / drag the plunger / click a table half to nudge.
+  zone for a skill shot). Dragging the plunger lane with the mouse does the
+  same.
+- **N** or **ArrowLeft / ArrowRight** nudge (3 fast nudges = TILT), **P**
+  pause, mouse to start / play again.
 
 ## The game
 
@@ -32,9 +36,19 @@ node serve.ts   # serves game/ at http://localhost:8080
   trail behind the ball). Bumpers and slingshots never feed the chain.
   The chain fades after 6 s with no chain hit, or on drain.
 - **7 lantern targets (L-A-N-T-E-R-N)** — light them all for the Lantern
-  Bonus (+100,000).
+  Bonus (+100,000). **Light 4 to open the DOCK** in the centre of the table: a ball
+  entering the dock is LOCKED there, and **locking 3 balls starts the
+  LANTERN FESTIVAL** — 3-ball multiball, x2 points, ball save at the start,
+  ends at 1 ball. The dot-matrix always states the next step.
 - **2 ramps** — Pier Ramp (left) and Lighthouse Ramp (right), 25,000 each;
-  two ramps in a row re-light the outlane kickback.
+  two ramps in a row re-light the outlane kickback. **3 ramps on one ball
+  starts a 15 s RAMP RALLY** — every ramp during it pays double.
+- **CULVERT** — a wormhole-style water culvert low on the table: the ball
+  enters one mouth and pops out of the other with a flash, 15,000, and it
+  feeds the chain like a ramp.
+- **HARBOUR RANKS** — Deckhand → Mate → Pilot → Harbour Master, by score
+  (150k / 400k / 800k). The current rank and a progress bar to the next
+  one sit in the top bar, with a ticker line on rank-up.
 - **3 pop bumper lanterns, 2 slingshots, kickback outlanes, skill-shot
   plunger, 3 balls per game, high-score table.**
 
@@ -47,8 +61,8 @@ game/
     sim/                pure simulation — no DOM, no canvas, Node-testable
       vec.js            2D vector helpers
       physics.js        continuous collision detection (swept circle)
-      table.js          table geometry (walls, bumpers, targets, ramps)
-      rules.js          TIDE chain, scoring, lanterns, tilt, high scores
+      table.js          table geometry (walls, bumpers, targets, ramps, dock, culvert)
+      rules.js          TIDE chain, scoring, lanterns, dock/Festival, culvert, rally, ranks, tilt, high scores
       sim.js            Game object, fixed 1/240 s timestep
     render/
       renderer.js       canvas 2D renderer (table, HUD, panels, ticker)

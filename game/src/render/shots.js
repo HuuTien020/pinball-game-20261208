@@ -2,8 +2,9 @@
 // Each shot builds a real Game and places it in a fixed, hand-chosen state
 // (score, chain, lanterns, ball position) so the capture is repeatable and
 // the frame tells one clear story. No randomness, no animation time.
-// Shot 2 is the best action frame available in phase A (several lanterns
-// lit, chain x5); the Festival multiball frame is phase C and is NOT faked.
+// Phase C shots show the new features: the dock + ball lock (shot 1), the
+// Festival multiball (shot 2), the culvert wormhole (shot 3), and the
+// game-over frame with the Harbour rank (shot 4).
 
 import { createGame, startGame } from '../sim/sim.js';
 import { pointAt } from '../sim/table.js';
@@ -26,6 +27,19 @@ function setBall(game, x, y, vx, vy, trail) {
   return ball;
 }
 
+// Add a second / third ball to a multiball frame (the sim keeps balls in
+// game.balls). Same fields as serveBall() builds, with the ball already
+// in play (not in the lane).
+function addBall(game, x, y, vx, vy, trail) {
+  const b = {
+    x, y, vx: vx || 0, vy: vy || 0, r: 10, z: 0,
+    onRamp: null, trail: trail || [], restX: x, restY: y, restTime: 0,
+    onFlipper: false, inLane: false, inCulvert: null, culvertCool: 0,
+  };
+  game.balls.push(b);
+  return b;
+}
+
 function trailFor(x0, y0, x1, y1, n) {
   const pts = [];
   for (let i = 0; i < n; i++) {
@@ -35,8 +49,9 @@ function trailFor(x0, y0, x1, y1, n) {
   return pts;
 }
 
-// Shot 1 — mid-game, TIDE x3, ball resting on the raised left flipper with
-// the light trail behind it, 3 lanterns lit.
+// Shot 1 — mid-game, TIDE x3, the DOCK open with 1 ball locked, ball
+// resting on the raised left flipper with the light trail behind it.
+// 4 lanterns lit (L, A, N, T) — the dock opens at 4.
 export function shot1() {
   const game = baseGame();
   startGame(game);
@@ -46,11 +61,12 @@ export function shot1() {
   game.rules.chain = 7;
   game.rules.chainTimer = 5;
   game.rules.mult = 3;
-  // 3 lanterns lit: L, A, N.
-  game.rules.lanterns = [true, true, true, false, false, false, false];
-  game.table.targets[0].lit = true;
-  game.table.targets[1].lit = true;
-  game.table.targets[2].lit = true;
+  game.rules.rampCombo = 1;
+  // 4 lanterns lit: L, A, N, T — the dock opens.
+  game.rules.lanterns = [true, true, true, true, false, false, false];
+  for (let i = 0; i < 4; i++) game.table.targets[i].lit = true;
+  game.rules.dockOpen = true;
+  game.rules.lockedBalls = 1;
   // Raise the left flipper and rest the ball on it (live catch). The ball
   // centre sits one ball radius + flipper half-thickness off the flipper
   // surface, 45 px out from the pivot along the raised flipper.
@@ -60,18 +76,19 @@ export function shot1() {
   f.pressed = true;
   setBall(game, 187, 516, 0, 0, trailFor(300, 320, 187, 516, 14));
   game.rules.events = [
-    { time: 0, text: 'LANTERN N LIT — +15,000', kind: 'target' },
-    { time: 0, text: 'RAMP COMBO! PIER RAMP +75,000', kind: 'ramp' },
+    { time: 0, text: 'LANTERN T LIT — +15,000', kind: 'target' },
+    { time: 0, text: 'DOCK OPEN — SHOOT THE CENTRE DOCK TO LOCK A BALL', kind: 'dock' },
+    { time: 0, text: 'BALL LOCKED IN THE DOCK — 1/3', kind: 'dock' },
     { time: 0, text: 'TIDE x3 — CHAIN 7', kind: 'chain' },
   ];
-  return { game, label: 'TIDE x3 — RAMP COMBO — BALL CAUGHT LIVE' };
+  return { game, label: 'TIDE x3 — DOCK OPEN — 1 BALL LOCKED' };
 }
 
-// Shot 2 — the biggest action frame phase A can honestly show: chain x5,
-// 5 lanterns lit, ball MID-RIDE on the Lighthouse Ramp (raised, its shadow
-// on the path below it) so the ball and the ramp both read clearly. The
-// trail is sampled along the ramp path behind the ball, so it curves up
-// the ramp instead of cutting straight across the table.
+// Shot 2 — LANTERN FESTIVAL multiball: 3 balls on the table, x2 points,
+// chain x5, all 7 lanterns lit. Ball 0 rides the Lighthouse Ramp (raised,
+// its shadow on the path below it); ball 1 is caught live on the left
+// flipper; ball 2 falls mid-table. The dock is empty — the three locked
+// balls were released to start the Festival.
 export function shot2() {
   const game = baseGame();
   startGame(game);
@@ -81,55 +98,83 @@ export function shot2() {
   game.rules.chain = 10;
   game.rules.chainTimer = 5.5;
   game.rules.mult = 5;
-  game.rules.lanterns = [true, true, true, true, true, false, false];
-  for (let i = 0; i < 5; i++) game.table.targets[i].lit = true;
-  // Ball mid-ride on the Lighthouse Ramp (t=0.45 of the path): raised
+  game.rules.rank = 1; // Mate (150,000)
+  game.rules.lanterns = [true, true, true, true, true, true, true];
+  for (let i = 0; i < 7; i++) game.table.targets[i].lit = true;
+  game.rules.dockOpen = true;
+  game.rules.lockedBalls = 3;
+  game.rules.festival = true;
+  game.rules.time = 2;
+  game.rules.festivalSaveUntil = 6;
+  // Ball 0 mid-ride on the Lighthouse Ramp (t=0.45 of the path): raised
   // (z peaks mid-ride) with a curved trail sampled along the path behind it.
   const ramp = game.table.ramps[1];
   const tRide = 0.45;
   const p = pointAt(ramp.path, tRide * ramp.path.total);
-  const ball = setBall(game, p.x, p.y, 0, 0, []);
-  ball.z = Math.sin(Math.PI * tRide) * 26;
+  const ball0 = setBall(game, p.x, p.y, 0, 0, []);
+  ball0.z = Math.sin(Math.PI * tRide) * 26;
   const trail = [];
   const N = 20;
   for (let i = 0; i < N; i++) {
     const s = (0.06 + (tRide - 0.06) * (i / (N - 1))) * ramp.path.total;
     trail.push(pointAt(ramp.path, s));
   }
-  ball.trail = trail;
+  ball0.trail = trail;
+  // Ball 1 caught live on the raised left flipper.
+  const f = game.table.flippers[0];
+  f.angle = f.active;
+  f.target = f.active;
+  f.pressed = true;
+  addBall(game, 187, 516, 0, 0, trailFor(280, 380, 187, 516, 10));
+  // Ball 2 falling mid-table, heading for the right flipper.
+  addBall(game, 300, 430, 120, 260, trailFor(320, 300, 300, 430, 10));
   game.rules.events = [
-    { time: 0, text: 'LIGHTHOUSE RAMP — +125,000', kind: 'ramp' },
+    { time: 0, text: 'BALL LOCKED IN THE DOCK — 3/3', kind: 'dock' },
+    { time: 0, text: 'LANTERN FESTIVAL — 3 BALLS, x2 POINTS!', kind: 'festival' },
     { time: 0, text: 'TIDE x5 — CHAIN 10 — MAXIMUM', kind: 'chain' },
-    { time: 0, text: '5 LANTERNS LIT — 2 MORE FOR THE BONUS', kind: 'target' },
   ];
-  return { game, label: 'CHAIN x5 — 5 LANTERNS LIT — LIGHTHOUSE RAMP' };
+  return { game, label: 'LANTERN FESTIVAL — 3 BALLS, x2 POINTS' };
 }
 
-// Shot 3 — skill shot: a REAL new game, score 0, before launch. The ball
-// sits in the plunger lane with the power charging in the green zone.
-// startGame() already resets score to 0, ball 1, 3 balls, TIDE x1 and
-// 0 lanterns lit — nothing is overridden here, so the frame is an honest
-// start-of-game state, not a staged mid-game score.
+// Shot 3 — the wormhole moment: the ball has just popped out of the right
+// culvert mouth (flash ring at the mouth) and is flying down-right, TIDE
+// x3, 3 lanterns lit. The dot-matrix reads "1 MORE TARGET TO OPEN THE
+// DOCK", so the frame teaches the dock while showing the culvert.
 export function shot3() {
   const game = baseGame();
   startGame(game);
-  game.rules.ballsLeft = 3;
-  game.plungerPower = 0.79;
-  game.plungerDir = 1;
-  game.plungerHeld = true;
-  setBall(game, 424, 550, 0, 0, []);
+  game.state = 'playing'; // mid-game, not serving
+  game.rules.score = 215000;
+  game.rules.ballsLeft = 2;
+  game.rules.chain = 6;
+  game.rules.chainTimer = 5;
+  game.rules.mult = 3;
+  game.rules.rank = 1; // Mate (150,000)
+  game.rules.lanterns = [true, true, true, false, false, false, false];
+  for (let i = 0; i < 3; i++) game.table.targets[i].lit = true;
+  // The ball just exited the right culvert mouth (350, 395): position
+  // just past it, moving down-right, with a trail from the mouth. It sits
+  // clear of the CULVERT label below the mouth (label baseline y~425),
+  // so the ball and the flash ring read separately.
+  const ball = setBall(game, 378, 442, 190, 320, trailFor(350, 395, 378, 442, 8));
+  ball.culvertCool = 0.8;
+  game.table._culvertFlash = { x: 350, y: 395, at: game.time };
   game.rules.events = [
-    { time: 0, text: 'BALL 1 — HOLD SPACE, RELEASE IN THE GREEN', kind: 'info' },
+    { time: 0, text: 'CULVERT — IN ONE SIDE, OUT THE OTHER!', kind: 'culvert' },
+    { time: 0, text: 'CULVERT — +45,000', kind: 'culvert' },
+    { time: 0, text: 'TIDE x3 — CHAIN 6', kind: 'chain' },
   ];
-  return { game, label: 'SKILL SHOT — RELEASE IN THE GREEN' };
+  return { game, label: 'CULVERT — BALL OUT THE OTHER SIDE' };
 }
 
-// Shot 4 — end of game: final score, high-score table with the new entry
-// highlighted, PLAY AGAIN. The table behind is dimmed, overlay alpha 0.55.
+// Shot 4 — end of game: final score, HARBOUR RANK (PILOT at 486,250),
+// high-score table with the new entry highlighted, PLAY AGAIN. The table
+// behind is dimmed, overlay alpha 0.55.
 export function shot4() {
   const game = baseGame();
   startGame(game);
   game.rules.score = 486250;
+  game.rules.rank = 2; // Pilot (400,000)
   game.finalScore = 486250;
   game.highs = [
     { name: 'YOU', score: 486250 },

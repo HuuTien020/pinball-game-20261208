@@ -33,6 +33,10 @@ if (shotNum >= 1 && shotNum <= 4) {
 
 const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false };
 
+// Debug/test handle: the Playwright flipper check reads flipper state
+// through this (the input module's key bindings are verified headlessly).
+window.__game = game;
+
 // Drain the simulation's event queue into sounds.
 function pumpEvents() {
   for (const ev of game.events.splice(0)) {
@@ -41,6 +45,7 @@ function pumpEvents() {
     else if (ev.kind === 'ramp') synth.ramp();
     else if (ev.kind === 'sling') synth.sling();
     else if (ev.kind === 'kickback') synth.kickback();
+    else if (ev.kind === 'culvert') synth.culvert();
     else if (ev.kind === 'auto') synth.drain();
   }
 }
@@ -55,6 +60,10 @@ function pumpRuleSounds() {
     else if (k === 'tilt') synth.tilt();
     else if (k === 'drain') synth.drain();
     else if (k === 'save') synth.kickback();
+    else if (k === 'dock') synth.lock();
+    else if (k === 'festival') synth.festival();
+    else if (k === 'rally') synth.rally();
+    else if (k === 'rank') synth.rank();
   }
   lastSoundCount = evs.length;
 }
@@ -120,11 +129,8 @@ const hooks = {
       hooks.onConfirm();
       return;
     }
-    if (game.state === 'playing') {
-      // Click the left/right half of the table to nudge that way.
-      const tableX = 402 + (x - 402);
-      hooks.onNudge(tableX < 640 ? -1 : 1);
-    }
+    // During play a pointer press on the table is a flipper (held), never
+    // a nudge — nudge is N / ArrowLeft / ArrowRight. Nothing to do here.
   },
 };
 
@@ -148,9 +154,16 @@ function inLane(x, y) {
 }
 canvas.addEventListener('pointerdown', (e) => {
   const p = canvasPos(e);
-  pointerMode = input.onPointerDown(p.x, p.y, game.state === 'serving' && inLane(p.x, p.y));
-  canvas.setPointerCapture(e.pointerId);
+  pointerMode = input.onPointerDown(p.x, p.y, game.state === 'serving' && inLane(p.x, p.y), e.button, e.pointerType);
+  try {
+    canvas.setPointerCapture(e.pointerId);
+  } catch {
+    // A synthetic pointer event (headless test) has no active pointer.
+  }
 });
+// Right-click is a flipper, not a menu: suppress the browser context menu
+// on the game canvas so the right mouse button works as the right flipper.
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointermove', (e) => {
   if (!pointerMode) return;
   const p = canvasPos(e);

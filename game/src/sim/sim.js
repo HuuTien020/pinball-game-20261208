@@ -11,6 +11,7 @@ import { closestOnSegment } from './vec.js';
 import {
   createRules, updateRules, onTargetHit, onRamp, onFlipperShot, onBumper,
   onSling, onSkillShot, onDrain, onKickback, onTilt, registerNudge,
+  onDockLock, endFestival, onCulvert,
   loadHighs, saveHighs, insertHigh, BALLS_PER_GAME,
 } from './rules.js';
 
@@ -46,7 +47,8 @@ export function createGame(storage) {
     stats: {
       drains: 0, rampHits: 0, targetHits: 0, bumperHits: 0, slingHits: 0,
       flipperShots: 0, autoNudges: 0, tilts: 0, steps: 0, simSeconds: 0,
-      maxChain: 0,
+      maxChain: 0, locks: 0, festivals: 0, culvertHits: 0,
+      rankUps: 0, maxRank: 0,
     },
     events: [], // drained copy of rules.events for the renderer/sounds
   };
@@ -68,7 +70,7 @@ function serveBall(game) {
   game.balls = [{
     x: p.x, y: p.restY, vx: 0, vy: 0, r: BALL_R,
     onRamp: null, trail: [], restX: p.x, restY: p.restY, restTime: 0,
-    onFlipper: false, inLane: true,
+    onFlipper: false, inLane: true, inCulvert: null, culvertCool: 0,
   }];
   game.plungerPower = 0;
   game.plungerDir = 1;
@@ -108,7 +110,7 @@ export function nudge(game, dx) {
     ball.vx += dx * 300;
     ball.vy -= 100;
   }
-  game.shake = 6;
+  game.shake = 8;
   const res = registerNudge(game.rules);
   if (res === 'tilt') {
     tiltOut(game);
@@ -157,6 +159,74 @@ function drainBall(game, tilted) {
     saveHighs(game.storage, game.highs);
     game.state = 'gameOver';
     game.stateTimer = 0;
+  }
+}
+
+// A ball entered the open dock and is locked in it. The locked ball leaves
+// play; the third lock starts the Festival (the 3 locked balls are released
+// onto the table), otherwise a fresh ball is served (no ball is lost).
+function lockBall(game, ball) {
+  game.balls = game.balls.filter((b) => b !== ball);
+  game.stats.locks += 1;
+  const res = onDockLock(game.rules);
+  if (res === 'festival') {
+    game.stats.festivals += 1;
+    releaseFestivalBalls(game);
+    return;
+  }
+  serveBall(game);
+}
+
+// Release the 3 locked balls from the dock for the Festival: they drop out
+// of the dock basin in three directions and the player plays all 3.
+// No ball-ball collision exists in this sim, so the three balls never
+// interfere with each other — as the brief requires.
+function releaseFestivalBalls(game) {
+  const d = game.table.dock;
+  const dirs = [
+    { x: 0, y: 1 },
+    { x: -0.55, y: 0.83 },
+    { x: 0.55, y: 0.83 },
+  ];
+  game.balls = dirs.map((dir, i) => ({
+    x: d.x + dir.x * 14, y: d.y + 6, vx: dir.x * 420, vy: 380,
+    r: BALL_R, onRamp: null, trail: [],
+    restX: d.x, restY: d.y, restTime: 0,
+    onFlipper: false, inLane: false, inCulvert: null, culvertCool: 0,
+  }));
+  game.state = 'playing';
+  game.stateTimer = 0;
+}
+
+// One ball drained while the Festival runs. The Festival ball does NOT
+// cost a ball from the count: within the opening ball-save window it is
+// dropped back in from the dock; otherwise it is simply removed. When one
+// ball remains the Festival ends (the dock closes, lanterns reset) and the
+// remaining ball carries on as the normal current ball. If the last ball
+// drains, it is a normal drain.
+function drainFestivalBall(game, ball) {
+  if (game.rules.time < game.rules.festivalSaveUntil) {
+    // Ball save: the ball drops back in from the dock and play continues.
+    const d = game.table.dock;
+    ball.x = d.x;
+    ball.y = d.y + 8;
+    ball.vx = 0;
+    ball.vy = 320;
+    ball.trail = [];
+    ball.restX = ball.x;
+    ball.restY = ball.y;
+    ball.restTime = 0;
+    game.rules.events.push({ time: game.rules.time, text: 'BALL SAVED — FESTIVAL BALL SAVE', kind: 'save' });
+    return;
+  }
+  game.balls = game.balls.filter((b) => b !== ball);
+  if (game.balls.length === 1) {
+    endFestival(game.rules);
+    return;
+  }
+  if (game.balls.length === 0) {
+    endFestival(game.rules);
+    drainBall(game, false);
   }
 }
 
@@ -292,6 +362,27 @@ function stepBall(game, ball, dt) {
     return;
   }
   ball.z = 0;
+  if (ball.culvertCool > 0) ball.culvertCool -= dt;
+  // Culvert transit: the ball is inside the pipe — hidden, no physics.
+  // After 0.5 s it pops out of the other mouth with a flash.
+  if (ball.inCulvert) {
+    ball.inCulvert.t -= dt;
+    if (ball.inCulvert.t <= 0) {
+      const ex = ball.inCulvert.exit;
+      ball.x = ex.x;
+      ball.y = ex.y;
+      ball.vx = ex.dir.x * 380;
+      ball.vy = 320;
+      ball.inCulvert = null;
+      ball.culvertCool = 0.8; // do not be swallowed again at once
+      ball.trail = [];
+      ball.restX = ball.x;
+      ball.restY = ball.y;
+      ball.restTime = 0;
+      game.table._culvertFlash = { x: ex.x, y: ex.y, at: game.time };
+    }
+    return;
+  }
   // Gravity + light rolling friction, then a capped free flight.
   ball.vy += GRAVITY * dt;
   const fr = Math.exp(-ROLL_FRICTION * dt);
@@ -388,6 +479,62 @@ function stepBall(game, ball, dt) {
       }
     }
   }
+  // The DOCK (phase C): a basin in the open centre of the table. While
+  // open (and not during the Festival) a ball whose centre enters the
+  // basin (d < r) is locked. While closed it is flush with the playfield
+  // — the ball rolls over it, no collision — so it never blocks the
+  // centre. (A solid rim was tried first: the rim pushed the ball out to
+  // d = 30 while capture needed d < 18, and the ball moves at most 5.8 px
+  // per substep, so the dock was unreachable — 0 locks in 900 s of bot
+  // play. The flush basin fixes that.)
+  const dock = game.table.dock;
+  {
+    const dx = ball.x - dock.x;
+    const dy = ball.y - dock.y;
+    const d = Math.hypot(dx, dy);
+    if (game.rules.dockOpen && !game.rules.festival && d < dock.r) {
+      lockBall(game, ball);
+      return;
+    }
+  }
+  // The CULVERT: two mouths low on the table. A ball falling into a mouth
+  // (moving down, fast) is swallowed and pops out of the other mouth
+  // after half a second; otherwise the rim is a solid circle. A short
+  // cooldown after an exit stops the ball being swallowed again at once.
+  if (!ball.culvertCool || ball.culvertCool <= 0) {
+    for (let i = 0; i < game.table.culverts.length; i++) {
+      const m = game.table.culverts[i];
+      const dx = ball.x - m.x;
+      const dy = ball.y - m.y;
+      const d = Math.hypot(dx, dy);
+      if (d > m.r + ball.r) continue;
+      const speed = Math.hypot(ball.vx, ball.vy);
+      if (ball.vy > 120 && speed > 150) {
+        const other = game.table.culverts[1 - i];
+        ball.inCulvert = {
+          t: 0.5,
+          exit: { x: other.x, y: other.y, dir: { x: other.side === 'left' ? -0.5 : 0.5, y: 1 } },
+        };
+        onCulvert(game.rules);
+        game.stats.culvertHits += 1;
+        game.events.push({ time: game.time, text: '', kind: 'culvert', x: m.x, y: m.y });
+        ball.vx = 0;
+        ball.vy = 0;
+        break;
+      }
+      const hit = circleCircle(ball.x, ball.y, ball.r, m.x, m.y, m.r);
+      if (hit) {
+        ball.x += hit.nx * (hit.depth + 0.1);
+        ball.y += hit.ny * (hit.depth + 0.1);
+        const vn = ball.vx * hit.nx + ball.vy * hit.ny;
+        if (vn < 0) {
+          const r = reflect(ball.vx, ball.vy, hit.nx, hit.ny, 0.3);
+          ball.vx = r.vx;
+          ball.vy = r.vy;
+        }
+      }
+    }
+  }
   // Kickback outlanes: a ball rolling down a lit outlane is fired back up.
   if (game.rules.kickbackArmed && !game.rules.tilted) {
     for (const kb of game.table.kickbacks) {
@@ -443,9 +590,11 @@ function stepBall(game, ball, dt) {
     game.stats.autoNudges += 1;
     game.events.push({ time: game.time, text: 'AUTO-NUDGE — BALL FREED', kind: 'auto' });
   }
-  // Drain.
+  // Drain. During the Festival a drained ball is a Festival ball (ball
+  // save, or simply removed) — it does not cost a ball from the count.
   if (ball.y > game.table.drainY) {
-    drainBall(game, false);
+    if (game.rules.festival) drainFestivalBall(game, ball);
+    else drainBall(game, false);
   }
 }
 
@@ -458,6 +607,10 @@ export function stepGame(game, input, dt = STEP) {
   if (game.tiltFlash > 0) game.tiltFlash = Math.max(0, game.tiltFlash - dt);
   updateRules(game.rules, dt);
   game.stats.maxChain = Math.max(game.stats.maxChain, game.rules.chain);
+  if (game.rules.rank > game.stats.maxRank) {
+    game.stats.rankUps += game.rules.rank - game.stats.maxRank;
+    game.stats.maxRank = game.rules.rank;
+  }
 
   if (game.state === 'serving') {
     // Plunger charge ping-pongs 0 -> 1 -> 0 while held (input handled by

@@ -88,6 +88,7 @@ console.log(`  games started: ${games}, balls served: ${ballsServed}`);
 console.log(`  drains: ${game.stats.drains}, avg ball time: ${game.stats.drains ? (playTime / game.stats.drains).toFixed(1) : 'n/a'} s (play time ${playTime.toFixed(0)} s)`);
 console.log(`  ramp hits: ${game.stats.rampHits}, target hits: ${game.stats.targetHits}, bumper hits: ${game.stats.bumperHits}, sling hits: ${game.stats.slingHits}`);
 console.log(`  flipper shots (chain): ${game.stats.flipperShots}, max chain: ${game.stats.maxChain}`);
+console.log(`  dock locks: ${game.stats.locks}, festivals: ${game.stats.festivals}, culvert hits: ${game.stats.culvertHits}, rank-ups: ${game.stats.rankUps}, max rank: ${game.stats.maxRank}`);
 console.log(`  auto-nudges (anti-stuck fired): ${game.stats.autoNudges}, tilts: ${game.stats.tilts}`);
 console.log(`  final state: ${game.state}, score: ${game.rules.score.toLocaleString('en-US')}`);
 
@@ -102,6 +103,7 @@ check('no single step took > 500 ms (hang check)', worstStepMs <= 500, `worst ${
 check('game reached game over at least once', games >= 2, `games=${games}`);
 check('balls actually drained (game progresses)', game.stats.drains > 0, `drains=${game.stats.drains}`);
 check('bot scored points', game.rules.score > 0 || game.stats.drains > 3, `score=${game.rules.score}`);
+check('phase C features reachable (culvert or dock touched)', game.stats.culvertHits > 0 || game.stats.locks > 0, `culvert=${game.stats.culvertHits} locks=${game.stats.locks}`);
 
 console.log(failures === 0 ? 'bot: ALL PASS' : `bot: ${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

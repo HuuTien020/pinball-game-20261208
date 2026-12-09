@@ -194,6 +194,30 @@ export function buildTable() {
     targets,
     ramps,
     flippers,
+    // The DOCK (phase C): a circular basin in the open centre of the
+    // table, below the bumpers and above the slingshots, between the two
+    // culvert mouths. Lighting 4 lanterns opens it; a ball entering the
+    // open dock is locked, and 3 locked balls start the Lantern Festival.
+    // It sits in the ball's main traffic — a ball shot up either ramp
+    // exits heading down toward the centre, and balls fall through the
+    // middle constantly — so a deliberate player reaches it, and a lucky
+    // one stumbles in. (The first placement, at the top middle (230,140)
+    // between the ramp peaks, was unreachable: the middle target and the
+    // middle bumper block the centre shot, the ramp exits point away
+    // from it, and the orbit goes around it — the bot locked 0 balls in
+    // 900 s.) While closed it is flush with the playfield — the ball
+    // rolls over it, no collision — so it never blocks the centre.
+    dock: { x: 230, y: 340, r: 20 },
+    // The CULVERT (phase C): a wormhole-style water culvert with two
+    // mouths low on the table, one under each ramp. A ball entering one
+    // mouth (fast, into it) vanishes and pops out of the other with a
+    // flash — the surprise entry that breaks the ramps' symmetry. The
+    // mouths sit in open playfield below the ramp mouths, clear of the
+    // ramp mouth labels, the orbit guides and the slingshots.
+    culverts: [
+      { x: 110, y: 395, r: 16, side: 'left' },
+      { x: 350, y: 395, r: 16, side: 'right' },
+    ],
     plunger: { x: 424, restY: 550, topY: 150, laneLeft: 408, laneRight: 440 },
     kickbacks: [
       { side: 'left', x0: 25, x1: 85, y0: 480, y1: 560, kick: { x: 0.25, y: -0.97 } },
