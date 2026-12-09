@@ -648,3 +648,112 @@ Local HEAD before: ba5beff (fix round 1). NOT pushed, NOT submitted, NO bundle/c
   at 300 px it is nearly invisible, so a player cannot tell *why* balls
   drift toward L (it works, but the cause is not legible).
 - NOT pushed, NOT submitted, NO bundle/check — parent handles those.
+
+## Pre-submission round (2026-12-09, ~20:45) — Tien approved the target-L build, 6 items
+
+### (1) Festival effects — the Festival now glows (renderer.js only)
+- Bumpers: during Festival every bumper lantern burns bright (hot cap
+  gradient + shadowBlur 30-34) plus a pulsing outer ring (r+12, gold)
+  around each cap — the whole triangle cluster flashes as one.
+- Warmer background: a warm golden radial glow washes over the playfield
+  from the dock, and the skyline sky warms to golden (ice #1c2a44 ->
+  ember #5a2c08) with a golden halo around the moon.
+- Dragons glowing: a wide soft halo stroke (lineWidth 46, pal.glow,
+  shadowBlur 30) under each dragon body + the mouth rings flare brighter
+  and wider (alpha 0.95, lineWidth 5).
+- Ball halos: a soft gold glow disc + bright gold ring (r+9) around each
+  live ball during Festival, shadowBlur 28 — all three multiball balls
+  read at a glance.
+- Light rays: 12 golden wedges radiating from the dock (alternating
+  alpha 0.13/0.06), rotating slowly live, fixed when frozen; clipped to
+  the table rect so they never paint the top bar/panels/ticker; plus a
+  bright core glow at the dock. All effects gated on game.rules.festival
+  only — physics, TIDE and Festival rules untouched.
+
+### (2) Screenshots reordered into one game's arc (ascending score)
+- shots.js: shot2 (Festival, 342,000) <-> shot3 (culvert, 215,000)
+  swapped. capture.mjs SHOTS labels updated; the steel-ball close-up
+  still zooms the culvert ball — its entry moved from n:3 to n:2.
+- Final order, verified by reading each file: 1-cover 128,500 (TIDE x3,
+  dock open 1 locked) -> 2-action 215,000 (culvert ball-out) ->
+  3-skillshot 342,000 (Festival, with effects) -> 4-end 486,250
+  (game over, PILOT, YOU #1).
+
+### (3) Border — NOT re-added (Tien 19:53: "bỏ viền hoa văn")
+- Verified: 0 references to drawBorder in renderer.js. The frame stays
+  a clean plain edge. Confirmed in all 4 new screenshots.
+
+### (4) Measurements (new tests: tests/sling-drain.test.mjs, tests/serve-dist.test.mjs)
+- SLINGSHOTS, drain within 2 s after a sling hit, 900 s bot (bot seed
+  12345, Math.random seeded 777, same policy as bot.test.mjs):
+  BEFORE (ba5beff, SLING_FIRE 400, old faces/dirs): sling -> drain 1 s
+  6.1% (22/362), sling -> drain 2 s 9.4% (34/362); flipper-shot control
+  -> drain 2 s 11.2% (49/437).
+  AFTER (current, SLING_FIRE 280, softened): sling -> drain 1 s 3.4%
+  (10/297), sling -> drain 2 s 7.1% (21/297); flipper-shot control
+  -> drain 2 s 9.9% (41/415).
+  Read: sling->drain 2 s improved 9.4% -> 7.1% (-2.3 pp, -24%
+  relative); 1 s improved 6.1% -> 3.4%. Sling hits fell 362 -> 297
+  (faces ~19% shorter). Caveat: the flipper control also improved
+  (11.2% -> 9.9%), so part of the gain is general ball flow (deflector,
+  serve randomisation), not the sling change alone; and an unseeded
+  re-run gave 10.0% for the current build, so run-to-run noise is
+  ~±2-3 pp — the improvement is real but modest. (The fix-round-2
+  recorded numbers used a different association — flipper 22.7% ->
+  18.4% — and could not be reproduced; the paired seeded comparison
+  above is the one to quote.)
+- SERVE, 200 launches, power 0.7-1.0, no input (serve seed 777):
+  (A) first feature touched: target N (#6) 131 (65.5%), E (#4) 33
+  (16.5%), R (#5) 31 (15.5%), T (#3) 5 (2.5%) — a target first in
+  200/200 (the serve drops through the target-row funnel; matches the
+  fix-round-2 "first feature hit is a target 40/40").
+  (B) first sink (culvert entered / drain): drain 175 (87.5%), right
+  culvert 15 (7.5%), left culvert 9 (4.5%), still in play 1 (0.5%).
+  Right culvert as first sink 7.5% vs 12.5% on the 40-serve sample in
+  fix round 2 (small-sample noise, same order).
+  Landing x at y=500 after the arch fall (n=175): min 155, p25 275,
+  median 296, max 305 (fix round 2: 156-305, median 297 — unchanged).
+
+### (5) Dragon antlers bigger (done — time remained)
+- drawDragonHead antlers: lineWidth 4.5 -> 6, beam reach P(28,±26) ->
+  P(34,±32), tines longer (to ±38/±42). They now read as branching
+  antlers at a glance. Render-only; all 4 shots re-captured after.
+
+### Verification (item 6)
+- Tunnel 4/4; dock 12/12; flipper-stuck 4/4; bounce 2/2; bumper 4/4;
+  reachability ALL PASS (L 47 — same order as the others; Pier 17,
+  Lighthouse 3, dock 14 locks, culverts 28/15).
+- Bot 900 s ALL PASS (13 games, 68 balls, 36 drains, avg ball 22.9 s,
+  ramp 19, target 328, bumper 179, sling 286, flipper shots 451, max
+  chain 84, locks 13, festivals 2, culvert 38, rank-ups 3, max rank
+  Harbour Master, auto-nudges 51, tilts 0, worst step 41 ms). Note: bot
+  runs vary (unseeded Math.random) — the target-L round measured 16.2 s
+  / 49 drains; this run 22.9 s / 36 drains; both pass all checks.
+- Capture ALL PASS (Playwright 1280x720): 0 console errors, 0 failed
+  requests, 0 off-origin; real-mouse ball-hit, keys/mouse/touch/
+  contextmenu/plunger all pass. 4 screenshots 1280x720, ≤256 KiB
+  (1-cover 184,958; 2-action 180,311; 3-skillshot 190,925; 4-end
+  119,360) + close-up 44,839 B at repo root.
+- main.ts twice byte-identical (dossier sha 2b836636… both runs);
+  dossier.json 1,069,595 bytes (under 1,572,864), contains all 4 new
+  screenshot hashes; 0 rmSync; 0 network refs in game/.
+- Screenshots read at full size and at 300 px: (1) 128,500 TIDE x3 dock
+  open 1 locked, L/A/N/T lit, antlers bigger on both dragons; (2)
+  215,000 culvert ball-out with flash, "1 MORE TARGET TO OPEN"; (3)
+  342,000 Festival — rays, warm golden table + sky, glowing dragons,
+  flashing bumpers with outer rings, gold halo rings on all 3 balls,
+  all 7 lanterns lit, TIDE x5; (4) 486,250 game over PILOT YOU #1 +
+  original table. At 300 px the Festival shot reads as the warm golden
+  one of the four; scores, TIDE pills, lantern dots and GAME OVER stay
+  legible; the close-up shows the steel ball unambiguously.
+- 3 biggest remaining weaknesses (honest): (1) the ball is still the
+  smallest element in every frame; at 300 px the dragons' specifically
+  *Chinese* features (antlers, whiskers, scales, pearl) are lost —
+  only the coloured serpentine bodies + heads survive shrinking; the
+  Festival warmth/glow DOES survive at 300 px; (2) the Lighthouse ramp
+  is the least-reached feature (3 hits/900 s vs Pier 17) — unchanged
+  across rounds, marginal but reachable; (3) in the Festival shot the
+  mid-table ball (near the culvert) sits close to the CULVERT label and
+  the light rays wash the lower table slightly pale — the rays are
+  visible but they lighten the playfield where the ball travels.
+- NOT pushed, NOT submitted, NO bundle/check — parent handles those.

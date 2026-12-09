@@ -6,13 +6,13 @@
 // (file:// shows a white screen because Chrome blocks module loading there —
 // that is not a defect, RULES.txt defines the run path as a static server).
 
-import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js?v=20261209g';
-import { createRules } from './sim/rules.js?v=20261209g';
-import { drawFrame } from './render/renderer.js?v=20261209g';
-import { buildShot } from './render/shots.js?v=20261209g';
-import { createSynth } from './audio/synth.js?v=20261209g';
-import { createMusic } from './audio/music.js?v=20261209g';
-import { createInput } from './input/input.js?v=20261209g';
+import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js?v=20261209h';
+import { createRules } from './sim/rules.js?v=20261209h';
+import { drawFrame } from './render/renderer.js?v=20261209h';
+import { buildShot } from './render/shots.js?v=20261209h';
+import { createSynth } from './audio/synth.js?v=20261209h';
+import { createMusic } from './audio/music.js?v=20261209h';
+import { createInput } from './input/input.js?v=20261209h';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -68,7 +68,7 @@ if (shotNum >= 1 && shotNum <= 4) {
   game = createGame(window.localStorage || null);
 }
 
-const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false, build: '20261209g' };
+const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false, build: '20261209h' };
 
 // Debug/test handles: the Playwright checks read flipper state, attract
 // state and music state through these.

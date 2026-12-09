@@ -5,7 +5,7 @@
 // The renderer only reads the simulation state; it never mutates it, so a
 // future 3D renderer can read the same state. In frozen (screenshot) mode
 // every animation uses a fixed time so captures are deterministic.
-import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261209g';
+import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261209h';
 
 const W = 1280;
 const H = 720;
@@ -228,10 +228,10 @@ function drawLeftPanel(ctx, game, t, frozen) {
     'Mouse: left/right click = flippers · touch a half',
     'SPACE — plunger · N / arrows — nudge · P — pause',
   ]);
-  drawSkyline(ctx, x, 517, w, 147, t, frozen);
+  drawSkyline(ctx, x, 517, w, 147, t, frozen, game.rules.festival);
 }
 
-function drawSkyline(ctx, x, y, w, h, t, frozen) {
+function drawSkyline(ctx, x, y, w, h, t, frozen, festival) {
   ctx.fillStyle = C.panel;
   rr(ctx, x, y, w, h, 10);
   ctx.fill();
@@ -240,10 +240,18 @@ function drawSkyline(ctx, x, y, w, h, t, frozen) {
   // Night sky, split like the twin dragons: cool ice on the left (Pier),
   // warm ember on the right (Lighthouse). The gradient is the sky
   // itself, so the whole panel reads as one harbour under two dragons.
+  // During the Festival the whole sky warms up golden, like lantern
+  // light over the harbour.
   const sky = ctx.createLinearGradient(x, 0, x + w, 0);
-  sky.addColorStop(0, '#0a1a33');
-  sky.addColorStop(0.5, '#0d1730');
-  sky.addColorStop(1, '#2a1608');
+  if (festival) {
+    sky.addColorStop(0, '#1c2a44');
+    sky.addColorStop(0.5, '#3a2410');
+    sky.addColorStop(1, '#5a2c08');
+  } else {
+    sky.addColorStop(0, '#0a1a33');
+    sky.addColorStop(0.5, '#0d1730');
+    sky.addColorStop(1, '#2a1608');
+  }
   ctx.fillStyle = sky;
   ctx.fillRect(x + 2, y + 2, w - 4, h - 90);
   // Stars, more of them, and a few soft clouds.
@@ -259,7 +267,16 @@ function drawSkyline(ctx, x, y, w, h, t, frozen) {
   cloudScroll(ctx, x + 70, y + 34, 2, 'rgba(159, 224, 226, 0.55)');
   cloudScroll(ctx, x + 200, y + 22, 2, 'rgba(159, 224, 226, 0.45)');
   cloudScroll(ctx, x + 285, y + 48, 2, 'rgba(255, 207, 125, 0.55)');
-  // Moon.
+  // Moon. During the Festival it burns warmer, with a golden halo.
+  if (festival) {
+    const mg = ctx.createRadialGradient(x + 320, y + 30, 4, x + 320, y + 30, 44);
+    mg.addColorStop(0, 'rgba(255, 210, 110, 0.5)');
+    mg.addColorStop(1, 'rgba(255, 210, 110, 0)');
+    ctx.fillStyle = mg;
+    ctx.beginPath();
+    ctx.arc(x + 320, y + 30, 44, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.fillStyle = '#f4e9c8';
   ctx.beginPath();
   ctx.arc(x + 320, y + 30, 16, 0, Math.PI * 2);
@@ -569,6 +586,44 @@ function objectiveText(game) {
   return nextObjective(r);
 }
 
+// Festival light rays: golden beams radiating from the dock while the
+// Festival runs. Twelve wedges, alternating strong/faint, rotating
+// slowly in live play (fixed when frozen, so captures are deterministic).
+// Clipped to the table rectangle so the beams never paint over the top
+// bar, the side panels or the ticker. Rendering only.
+function drawFestivalRays(ctx, game, t, frozen) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, 460, 600);
+  ctx.clip();
+  const cx = 230;
+  const cy = 340;
+  const rot = frozen ? 0 : t * 0.15;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(rot);
+  for (let i = 0; i < 12; i++) {
+    const a0 = (i / 12) * Math.PI * 2;
+    const a1 = a0 + (i % 2 === 0 ? 0.10 : 0.05);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 420, a0, a1);
+    ctx.closePath();
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 200, 90, 0.13)' : 'rgba(255, 200, 90, 0.06)';
+    ctx.fill();
+  }
+  ctx.restore();
+  // Bright core glow at the dock itself.
+  const core = ctx.createRadialGradient(cx, cy, 4, cx, cy, 70);
+  core.addColorStop(0, 'rgba(255, 220, 130, 0.35)');
+  core.addColorStop(1, 'rgba(255, 220, 130, 0)');
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 70, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawTable(ctx, game, t, ui) {
   const table = game.table;
   const shakeX = game.shake > 0 && !ui.frozen ? (Math.random() - 0.5) * game.shake : 0;
@@ -625,12 +680,28 @@ function drawTable(ctx, game, t, ui) {
   }
   // (No apron logo on the playfield: it collided with the DRAIN label.)
 
-  drawRamps(ctx, table, t, ui.frozen);
+  // Festival warmth: a warm golden glow washes over the playfield while
+  // the Festival runs (rendering only — the sim is untouched). The radial
+  // gradient fades to transparent at the edges, so nothing spills past
+  // the playfield boundary.
+  if (game.rules.festival) {
+    const warm = ctx.createRadialGradient(230, 340, 40, 230, 340, 380);
+    warm.addColorStop(0, 'rgba(255, 170, 70, 0.22)');
+    warm.addColorStop(0.6, 'rgba(255, 140, 50, 0.10)');
+    warm.addColorStop(1, 'rgba(255, 140, 50, 0)');
+    ctx.fillStyle = warm;
+    ctx.fillRect(0, 0, 460, 600);
+  }
+
+  drawRamps(ctx, table, t, ui.frozen, game.rules.festival);
   drawDock(ctx, table, game, t, ui.frozen);
   drawCulverts(ctx, table, game, t, ui.frozen);
   drawWalls(ctx, table);
   drawBumpers(ctx, table, game);
   drawTargets(ctx, table, t);
+  // Festival light rays radiate from the dock over the table (rendering
+  // only); the balls are drawn after them, so they stay crisp on top.
+  if (game.rules.festival) drawFestivalRays(ctx, game, t, ui.frozen);
   drawSlings(ctx, table);
   drawPlunger(ctx, game);
   drawFlippers(ctx, table);
@@ -640,7 +711,7 @@ function drawTable(ctx, game, t, ui) {
   ctx.restore();
 }
 
-function drawRamps(ctx, table, t, frozen) {
+function drawRamps(ctx, table, t, frozen, festival) {
   for (const ramp of table.ramps) {
     const pts = ramp.path.pts;
     // The ramp IS a dragon: Pier is the ICE dragon (teal, pale ice-blue
@@ -651,6 +722,24 @@ function drawRamps(ctx, table, t, frozen) {
     const pal = ice
       ? { body: '#2ec4b6', belly: '#9fe0e2', accent: '#d6f7ff', glow: '#7fe7e0', eye: '#aee9ff' }
       : { body: '#e4572e', belly: '#ffb347', accent: '#ffcf7d', glow: '#ff8c42', eye: '#ffd97a' };
+    // Festival glow: the whole dragon body burns brighter while the
+    // Festival runs — a wide soft halo stroke under the body, so both
+    // dragons light up the table. Rendering only.
+    if (festival) {
+      ctx.save();
+      ctx.strokeStyle = pal.glow;
+      ctx.globalAlpha = 0.55;
+      ctx.shadowColor = pal.glow;
+      ctx.shadowBlur = 30;
+      ctx.lineWidth = 46;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+      ctx.restore();
+    }
     // Dragon body: a wide band along the guided path.
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
@@ -764,13 +853,14 @@ function drawRamps(ctx, table, t, frozen) {
     // Dragon head at the mouth, tail at the exit.
     drawDragonHead(ctx, ramp, pal);
     drawDragonTail(ctx, ramp, pal);
-    // Mouth ring (pulses when frozen? no — steady when frozen).
+    // Mouth ring (pulses when frozen? no — steady when frozen). During
+    // the Festival it flares brighter and wider, like a lit lantern.
     const pulse = frozen ? 0.5 : 0.5 + 0.5 * Math.sin(t * 4);
     ctx.beginPath();
-    ctx.arc(ramp.mouth.x, ramp.mouth.y, ramp.mouth.r, 0, Math.PI * 2);
+    ctx.arc(ramp.mouth.x, ramp.mouth.y, ramp.mouth.r + (festival ? 4 : 0), 0, Math.PI * 2);
     ctx.strokeStyle = ramp.color;
-    ctx.globalAlpha = 0.45 + 0.3 * pulse;
-    ctx.lineWidth = 3;
+    ctx.globalAlpha = festival ? 0.95 : 0.45 + 0.3 * pulse;
+    ctx.lineWidth = festival ? 5 : 3;
     ctx.stroke();
     ctx.globalAlpha = 1;
     // Peak tag: name the hump itself, so each ramp reads as its own ramp
@@ -967,27 +1057,30 @@ function drawDragonHead(ctx, ramp, pal) {
   ctx.stroke();
   // ---- antlers (gạc): two branching antler horns sweeping back from the
   // top of the skull along the neck, one fanning to each side. Thick
-  // accent strokes with round caps; each beam carries two tines.
+  // accent strokes with round caps; each beam carries two tines. Enlarged
+  // (pre-submission round): thicker beams, longer reach, longer tines, so
+  // the antlers read as antlers — not just spikes — at a glance and at
+  // contact-sheet size.
   ctx.strokeStyle = pal.accent;
-  ctx.lineWidth = 4.5;
+  ctx.lineWidth = 6;
   ctx.lineCap = 'round';
   for (const side of [-1, 1]) {
     const base = P(2, side * 12);
-    const mid = P(16, side * 20);
-    const end = P(28, side * 26);
+    const mid = P(18, side * 24);
+    const end = P(34, side * 32);
     ctx.beginPath();
     ctx.moveTo(base.x, base.y);
     ctx.quadraticCurveTo(mid.x, mid.y, end.x, end.y);
     ctx.stroke();
     // Tines branch off the beam toward the back of the head.
-    const t1 = P(12, side * 18);
-    const t1e = P(4, side * 30);
+    const t1 = P(12, side * 20);
+    const t1e = P(0, side * 38);
     ctx.beginPath();
     ctx.moveTo(t1.x, t1.y);
     ctx.lineTo(t1e.x, t1e.y);
     ctx.stroke();
-    const t2 = P(22, side * 23);
-    const t2e = P(18, side * 34);
+    const t2 = P(24, side * 27);
+    const t2e = P(18, side * 42);
     ctx.beginPath();
     ctx.moveTo(t2.x, t2.y);
     ctx.lineTo(t2e.x, t2e.y);
@@ -1257,6 +1350,13 @@ function drawBumpers(ctx, table, game) {
   // the bumpers never flashed — this replaces it.
   for (const b of table.bumpers) {
     const hot = b.flashUntil !== undefined && game.time < b.flashUntil;
+    // Festival flare: during the Festival every bumper lantern burns
+    // bright — a bigger glow plus a pulsing outer ring around each cap,
+    // so the whole triangle cluster flashes as one. The pulse reads off
+    // game.time, which is frozen in screenshot mode, so captures are
+    // deterministic.
+    const fest = game.rules.festival;
+    const festPulse = 0.6 + 0.4 * Math.sin(game.time * 5);
     // Base skirt: the bumper sits on a dark raised base.
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.r + 5, 0, Math.PI * 2);
@@ -1267,26 +1367,26 @@ function drawBumpers(ctx, table, game) {
     ctx.stroke();
     // Light ring: the Space Cadet ring that lights up on every hit.
     ctx.save();
-    if (hot) {
+    if (hot || fest) {
       ctx.shadowColor = '#ffd97a';
-      ctx.shadowBlur = 26;
+      ctx.shadowBlur = fest ? 34 : 26;
     }
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.r + 1, 0, Math.PI * 2);
-    ctx.strokeStyle = hot ? '#ffe9a8' : 'rgba(255, 179, 71, 0.4)';
-    ctx.lineWidth = 5;
+    ctx.strokeStyle = hot || fest ? '#ffe9a8' : 'rgba(255, 179, 71, 0.4)';
+    ctx.lineWidth = fest ? 6 : 5;
     ctx.stroke();
     ctx.restore();
     // Cap: a bright round cap, glowing when hot.
     ctx.save();
-    if (hot) {
+    if (hot || fest) {
       ctx.shadowColor = C.gold;
-      ctx.shadowBlur = 22;
+      ctx.shadowBlur = fest ? 30 : 22;
     }
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
     const g = ctx.createRadialGradient(b.x - 6, b.y - 8, 2, b.x, b.y, b.r);
-    if (hot) {
+    if (hot || fest) {
       g.addColorStop(0, '#fffbe8');
       g.addColorStop(0.55, '#ffd97a');
       g.addColorStop(1, '#ff9d2e');
@@ -1298,6 +1398,15 @@ function drawBumpers(ctx, table, game) {
     ctx.fillStyle = g;
     ctx.fill();
     ctx.restore();
+    // Festival outer ring: a pulsing halo around each cap, so the
+    // cluster reads as flashing lanterns at a glance.
+    if (fest) {
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r + 12, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 217, 122, ${0.35 + 0.25 * festPulse})`;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
     // Rim + highlight, so the cap reads as a dome even when cold.
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
@@ -1473,9 +1582,26 @@ function drawBalls(ctx, game) {
     // crisp specular dot — a heavy steel ball, not a pale/white one.
     const bx = ball.x;
     const by = ball.y - z;
+    // Festival halo: a soft gold glow disc + a bright ring around each
+    // live ball, so all three multiball balls read at a glance.
+    if (game.rules.festival) {
+      const halo = ctx.createRadialGradient(bx, by, ball.r * 0.5, bx, by, ball.r + 20);
+      halo.addColorStop(0, 'rgba(255, 200, 100, 0.45)');
+      halo.addColorStop(0.6, 'rgba(255, 170, 60, 0.18)');
+      halo.addColorStop(1, 'rgba(255, 170, 60, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(bx, by, ball.r + 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(bx, by, ball.r + 9, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255, 217, 122, 0.9)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
     ctx.save();
     ctx.shadowColor = game.rules.mult >= 3 ? 'rgba(255, 90, 60, 0.9)' : 'rgba(255, 200, 110, 0.9)';
-    ctx.shadowBlur = game.rules.mult >= 5 ? 20 : 12;
+    ctx.shadowBlur = game.rules.festival ? 28 : (game.rules.mult >= 5 ? 20 : 12);
     steelBallBody(ctx, bx, by, ball.r);
     ctx.restore();
     steelBallShine(ctx, bx, by, ball.r);
@@ -1556,7 +1682,7 @@ function drawOverlays(ctx, game, t, ui) {
     // running the current build or a stale cached one. The letter comes
     // from ui.build in main.js (bumped with the cache-bust version); the
     // suffix names this build's theme.
-    text(ctx, `BUILD ${String(ui.build || '').toUpperCase()} — TARGET L`, 640, 690, '700 13px system-ui, sans-serif', C.dim, 'center');
+    text(ctx, `BUILD ${String(ui.build || '').toUpperCase()} — FESTIVAL GLOW`, 640, 690, '700 13px system-ui, sans-serif', C.dim, 'center');
   } else if (game.state === 'gameOver') {
     ctx.fillStyle = 'rgba(4,8,18,0.55)';
     ctx.fillRect(0, 0, W, H);

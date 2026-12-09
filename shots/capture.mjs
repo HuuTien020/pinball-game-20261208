@@ -70,10 +70,10 @@ function serve() {
 
 const SHOTS = [
   { n: 1, name: '1-cover.jpg', label: 'TIDE x3, dock open, 1 ball locked' },
-  { n: 2, name: '2-action.jpg', label: 'Lantern Festival multiball, 3 balls, x2' },
-  { n: 3, name: '3-skillshot.jpg', label: 'culvert wormhole, ball out the other side' },
+  { n: 2, name: '2-action.jpg', label: 'culvert wormhole, ball out the other side' },
+  { n: 3, name: '3-skillshot.jpg', label: 'Lantern Festival multiball, 3 balls, x2' },
   { n: 4, name: '4-end.jpg', label: 'game over, rank Pilot + high scores' },
-  // Shot 5 — steel-ball close-up: the same frozen ?shot=3 state (ball just
+  // Shot 5 — steel-ball close-up: the same frozen ?shot=2 state (ball just
   // out of the culvert, with its trail), but the canvas is CSS-zoomed 4x
   // around the ball so the steel rendering fills the frame. main.js only
   // routes ?shot=1..4, so there is no ?shot=5 frozen state; the zoom is
@@ -84,7 +84,7 @@ const SHOTS = [
   // screenshots/ at 4 files, so a 5th file there breaks buildDossier.
   // It is written to the repo root instead (for Tien to inspect the steel
   // ball), and screenshots/ keeps exactly the 4 standard shots.
-  { n: 3, name: 'steel-ball-closeup.jpg', dir: 'root', label: 'steel ball close-up, 4x zoom on the culvert ball', zoom: 4 },
+  { n: 2, name: 'steel-ball-closeup.jpg', dir: 'root', label: 'steel ball close-up, 4x zoom on the culvert ball', zoom: 4 },
 ];
 
 async function main() {

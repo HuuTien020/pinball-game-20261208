@@ -3,12 +3,13 @@
 // (score, chain, lanterns, ball position) so the capture is repeatable and
 // the frame tells one clear story. No randomness, no animation time.
 // Phase C shots show the new features: the dock + ball lock (shot 1), the
-// Festival multiball (shot 2), the culvert wormhole (shot 3), and the
-// game-over frame with the Harbour rank (shot 4).
+// culvert wormhole (shot 2), the Festival multiball (shot 3), and the
+// game-over frame with the Harbour rank (shot 4). The order is one game's
+// arc in ascending score: 128,500 → 215,000 → 342,000 → 486,250.
 
-import { createGame, startGame } from '../sim/sim.js?v=20261209g';
-import { pointAt } from '../sim/table.js?v=20261209g';
-import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261209g';
+import { createGame, startGame } from '../sim/sim.js?v=20261209h';
+import { pointAt } from '../sim/table.js?v=20261209h';
+import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261209h';
 
 function baseGame() {
   const game = createGame(null);
@@ -88,12 +89,15 @@ export function shot1() {
   return { game, label: 'TIDE x3 — DOCK OPEN — 1 BALL LOCKED' };
 }
 
-// Shot 2 — LANTERN FESTIVAL multiball: 3 balls on the table, x2 points,
+// Shot 3 — LANTERN FESTIVAL multiball: 3 balls on the table, x2 points,
 // chain x5, all 7 lanterns lit. Ball 0 rides the Lighthouse Ramp (raised,
 // its shadow on the path below it); ball 1 is caught live on the left
 // flipper; ball 2 falls mid-table. The dock is empty — the three locked
 // balls were released to start the Festival.
-export function shot2() {
+// (Was shot 2 before the reorder: the 4 screenshots now tell one game's
+// arc in ascending score — 128,500 → 215,000 → 342,000 → 486,250 — so the
+// Festival frame is shot 3 and the culvert frame is shot 2.)
+export function shot3() {
   const game = baseGame();
   startGame(game);
   game.state = 'playing'; // mid-game, not serving
@@ -140,13 +144,14 @@ export function shot2() {
   return { game, label: 'LANTERN FESTIVAL — 3 BALLS, x2 POINTS' };
 }
 
-// Shot 3 — the wormhole moment: the ball has just popped out of the right
+// Shot 2 — the wormhole moment: the ball has just popped out of the right
 // culvert mouth (300, 430) and is flying down-right, TIDE x3, 3 lanterns
 // lit. The dot-matrix reads "1 MORE TARGET TO OPEN THE DOCK", so the
 // frame teaches the dock while showing the culvert. The ball sits right
 // of the CULVERT label and above the right slingshot, so ball, flash ring
 // and label read separately.
-export function shot3() {
+// (Was shot 3 before the reorder — see shot 3's comment.)
+export function shot2() {
   const game = baseGame();
   startGame(game);
   game.state = 'playing'; // mid-game, not serving
