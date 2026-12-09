@@ -11,7 +11,11 @@
 // right-click flips instead of opening it). Touch / pen: hold the left or
 // right half of the table to flip that side.
 // Space = plunger (hold to charge, release to launch), N = nudge, P = pause,
-// Enter = start / play again, ArrowLeft/ArrowRight = nudge.
+// M = mute/unmute the music, Enter = start / play again,
+// ArrowLeft/ArrowRight = nudge.
+// Any key, mouse or touch press also resets the attract-mode idle timer,
+// and while attract mode is running the press ends the demo instead of
+// playing (see main.js).
 // The flipper responds on the keydown event itself (setFlipper is called
 // here), not on the next simulation frame, so the flip starts in 60-80 ms.
 
@@ -57,6 +61,10 @@ export function createInput(game, hooks) {
   }
 
   function onKeyDown(e) {
+    // Every key press is player activity: it resets the attract-mode idle
+    // timer, and if attract mode is running it ends the demo instead of
+    // playing — the press that wakes the game never also flips or starts.
+    if (hooks.onInput && hooks.onInput()) return;
     if (e.repeat) {
       if (e.code === 'Space') e.preventDefault();
       return;
@@ -82,6 +90,9 @@ export function createInput(game, hooks) {
       case 'KeyP':
         hooks.onPause();
         break;
+      case 'KeyM':
+        if (hooks.onMute) hooks.onMute();
+        break;
       case 'Enter':
         hooks.onConfirm();
         break;
@@ -99,6 +110,10 @@ export function createInput(game, hooks) {
   }
 
   function onKeyUp(e) {
+    // A key release is activity too, and it can also be the press that
+    // wakes the game from attract mode (e.g. the key went down before
+    // the demo started — the release must not leak into the game).
+    if (hooks.onInput && hooks.onInput()) return;
     const side = sideForEvent(e);
     if (side) {
       heldKeys[side].delete(keyId(e));
@@ -121,6 +136,12 @@ export function createInput(game, hooks) {
   //   - A press that starts in the plunger lane is a plunger drag (charge /
   //     release), never a flipper — the lane keeps priority.
   function onPointerDown(x, y, inLane, button, pointerType) {
+    // A pointer press wakes the game from attract mode instead of
+    // flipping or plunging — the press that ends the demo never also
+    // plays. (The matching pointerup is suppressed the same way, and
+    // main.js also ignores a table click just after the demo ends, so
+    // one click can never both wake the game and press START.)
+    if (hooks.onInput && hooks.onInput()) return null;
     hooks.onFirstGesture();
     if (inLane) {
       hooks.onPlungerDragStart(y);
@@ -142,6 +163,7 @@ export function createInput(game, hooks) {
     return null;
   }
   function onPointerUp(x, y, mode) {
+    if (hooks.onInput && hooks.onInput()) return;
     if (mode === 'plunger') {
       hooks.onPlungerUp();
       return;
@@ -157,12 +179,14 @@ export function createInput(game, hooks) {
     hooks.onTableClick(x, y);
   }
   function onPointerMove(y, mode) {
+    if (hooks.onInput && hooks.onInput()) return;
     if (mode === 'plunger') hooks.onPlungerDrag(y);
   }
   // A pointer that is cancelled (or whose capture is lost) must never
   // leave a flipper held up: release whatever that pointer was holding,
   // exactly as a pointerup would.
   function onPointerCancel(mode) {
+    if (hooks.onInput && hooks.onInput()) return;
     if (mode === 'plunger') {
       hooks.onPlungerUp();
       return;

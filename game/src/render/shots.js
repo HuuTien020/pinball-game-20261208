@@ -6,9 +6,9 @@
 // Festival multiball (shot 2), the culvert wormhole (shot 3), and the
 // game-over frame with the Harbour rank (shot 4).
 
-import { createGame, startGame } from '../sim/sim.js?v=20261209e';
-import { pointAt } from '../sim/table.js?v=20261209e';
-import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261209e';
+import { createGame, startGame } from '../sim/sim.js?v=20261209f';
+import { pointAt } from '../sim/table.js?v=20261209f';
+import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261209f';
 
 function baseGame() {
   const game = createGame(null);
@@ -141,9 +141,11 @@ export function shot2() {
 }
 
 // Shot 3 — the wormhole moment: the ball has just popped out of the right
-// culvert mouth (flash ring at the mouth) and is flying down-right, TIDE
-// x3, 3 lanterns lit. The dot-matrix reads "1 MORE TARGET TO OPEN THE
-// DOCK", so the frame teaches the dock while showing the culvert.
+// culvert mouth (300, 430) and is flying down-right, TIDE x3, 3 lanterns
+// lit. The dot-matrix reads "1 MORE TARGET TO OPEN THE DOCK", so the
+// frame teaches the dock while showing the culvert. The ball sits right
+// of the CULVERT label and above the right slingshot, so ball, flash ring
+// and label read separately.
 export function shot3() {
   const game = baseGame();
   startGame(game);
@@ -156,13 +158,14 @@ export function shot3() {
   game.rules.rank = 1; // Mate (150,000)
   game.rules.lanterns = [true, true, true, false, false, false, false];
   for (let i = 0; i < 3; i++) game.table.targets[i].lit = true;
-  // The ball just exited the right culvert mouth (350, 395): position
+  // The ball just exited the right culvert mouth (300, 430): position
   // just past it, moving down-right, with a trail from the mouth. It sits
-  // clear of the CULVERT label below the mouth (label baseline y~425),
-  // so the ball and the flash ring read separately.
-  const ball = setBall(game, 378, 442, 190, 320, trailFor(350, 395, 378, 442, 8));
+  // clear of the CULVERT label below the mouth (label baseline y~460)
+  // and above the right slingshot face, so the ball and the flash ring
+  // read separately.
+  const ball = setBall(game, 340, 458, 190, 320, trailFor(300, 430, 340, 458, 8));
   ball.culvertCool = 0.8;
-  game.table._culvertFlash = { x: 350, y: 395, at: game.time };
+  game.table._culvertFlash = { x: 300, y: 430, at: game.time };
   game.rules.events = [
     { time: 0, text: 'CULVERT — IN ONE SIDE, OUT THE OTHER!', kind: 'culvert' },
     { time: 0, text: 'CULVERT — +45,000', kind: 'culvert' },
@@ -182,7 +185,7 @@ export function shot4() {
   game.finalScore = 486250;
   game.highs = [
     { name: 'YOU', score: 486250 },
-    { name: 'LANTERN', score: 342000 },
+    { name: 'LANTERN', score: 250000 },
     { name: 'HARBOUR', score: 180000 },
     { name: 'PIER', score: 120000 },
     { name: 'TIDE', score: 80000 },

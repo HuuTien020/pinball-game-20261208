@@ -391,3 +391,194 @@ All 1280×720, JPEG q85, each ≤256 KiB. Checklist:
   (2) the ball is still the smallest element in every frame; (3) the
   skyline's ice/fire split is quieter than the dragons themselves.
 - NOT pushed, NOT submitted, NO bundle/check — parent handles those.
+
+## Fix round 2 (9/12 evening, session cda8a89a) — Tien playtest round 2 (5 issues) + 3 approved items + 7 pre-submission refinements
+
+Work: 3 parallel subagents (renderer / attract+music / tests) + parent integration.
+Cache-bust bumped 20261209e -> 20261209f (entry script, all 14 static imports,
+ui.build, title stamp now "BUILD 20261209F — EASTERN DRAGONS").
+Local HEAD before: ba5beff (fix round 1). NOT pushed, NOT submitted, NO bundle/check.
+
+### (1) Eastern (Chinese) dragons — redrawn with full Chinese features
+- drawDragonHead rewritten + drawDragonClaw new: MUCH bigger head (skull r 20 +
+  snout to 54 px), dark open mouth between upper/lower jaws, teeth on both jaws,
+  big bright eye with pupil/glint/brow, BRANCHING ANTLERS (beam + 2 tines per
+  side, sweeping back along the neck), TWO LONG FLOWING WHISKERS (~50 px, curled
+  ends), MANE of 4 flame tufts along the outer neck, CLEARER SCALES (two
+  staggered rows of r 8 arcs every ~13 px along the path), a CLAWED FOOT
+  (leg + foot + 3 white claws) on the mid-body segment, and a GLOWING PEARL
+  with sparkle just ahead of the snout (dragon chasing the pearl).
+- Ice/fire palettes and ramp paths/physics UNCHANGED (rendering only).
+- Background: the 3 plain cloud ellipses are now xiangyun spiral scrolls
+  (ice-teal left, gold right). SONG LONG emblem kept.
+- Verified at 300 px: the two dragons still read as two distinct coloured
+  serpentine bodies with heads; the gold border reads as a frame edge.
+  Weakness: at 300 px the antler/whisker detail is lost — the dragons read as
+  dragons, but the specifically *Chinese* features only resolve at full size.
+  The ice (Pier) dragon's head is busier than the fire head (whiskers +
+  antlers + teeth + mouth ring + nearby bumper + PIER label converge).
+
+### (2) Serve randomisation — right culvert no longer dominates
+- Root cause found by diagnostics: the launch is fully deterministic
+  (launchBall sets vx=0, vy=-(650+power*950)); the ball bounces around the
+  top-right arch and funnels down the right side into the right culvert 20/20.
+- Fix: serveSpread kick in stepBall — when a freshly launched ball FIRST starts
+  falling from the arch (vy>0, y<200) it gets a strong random sideways kick
+  (vx += (Math.random()-0.5)*1400, ±700). It must fire at the top, not lower:
+  a kick at y=320 is erased by the right-side funnel (orbit guide + right wall
+  + right slingshot collect every ball to x~297). An earlier small gate kick
+  while rising was REMOVED: it fired while the ball was still in the plunger
+  lane and pushed it left over the gate early, so its apex sat at y~140 and
+  tunnel test D went flaky (2/5 runs failed); gating it to x<405 made it dead
+  code (the ball's x never drops below 405 while rising), so it was deleted.
+  The spread kick alone is the randomiser.
+- Right culvert mouth moved (350,395) -> (300,430): deliberately NOT under the
+  Lighthouse ramp's fall lane; reachable from normal play (flipper shot, or
+  rolling down centre-right) but no longer the serve's automatic destination.
+- Measured (40 serves, power 0.7-1.0, no input): right culvert as first
+  destination 20/20 BEFORE -> 5/40 (12.5%) AFTER; landing x at y=500 spread
+  156-305 (min 156, p25 295, median 297) vs deterministic ~297 before; first
+  feature hit is a target 40/40. The remaining concentration at x~296 is the
+  target-row funnel (the ball falls through a gap in the target row, usually
+  the right-side gap at x~302) — fundamental table geometry, not fixable with
+  a velocity kick (a wider ±1200 kick made the culvert rate WORSE, 55%, via
+  the dock-rim deflection into the culvert).
+
+### (3) Slingshots — shrunk + softened, confirmed with bot numbers
+- SLING_FIRE 400 -> 280; kick dirs (0.55,0.83)/(-0.55,0.83) ->
+  (0.85,0.53)/(-0.85,0.53) (mostly ACROSS the table toward the other flipper,
+  not straight down at the drain); faces shortened in table.js: left
+  (96,458)-(150,512) -> (100,463)-(144,507), right (364,458)-(310,512) ->
+  (360,463)-(316,507) (face length 76.4 -> 62.2 px, ~19% shorter). Downward
+  kick component 332 -> 148 px/s; sideways 220 -> 238 px/s.
+- drawSlings updated to match the new faces (was still drawing the old
+  larger triangles). Slingshots visibly smaller in the screenshots.
+- Bot numbers (same bot policy/seed, 900 s each; BEFORE = ba5beff, AFTER =
+  working tree; sling-only control isolates the sling change):
+  flipper hit -> drain within 2 s: 22.7% (99/437) BEFORE -> 18.4% (89/483)
+  AFTER (-4.3 pp, -19% relative); sling-only control 23.8% -> 18.4%.
+  Sling hit -> drain within 1 s: 7.2% -> 4.5% (-37% relative). Median ball
+  speed after a sling kick: 646 -> 578 px/s.
+
+### (4) Steel ball
+- drawBalls re-rendered as polished steel (steelBallBody/steelBallShine):
+  near-white specular offset top-left -> silver-grey -> dark steel rim, dark
+  outline, crisp specular dot (drawn shadow-free). Glow halo + TIDE trail +
+  shadow ellipse kept. Dock locked balls use the same steel look (r 6).
+- Close-up: steel-ball-closeup.jpg at the repo root (4x CSS zoom of the
+  frozen ?shot=3 state around the ball; ball large in frame, bright specular,
+  silver-grey body, dark rim — unambiguously steel; red TIDE trail, culvert
+  mouth + CULVERT label, LIGHTHOUSE label, fire dragon's clawed foot at the
+  top edge). NOTE: the close-up is NOT in screenshots/ — the dossier caps
+  screenshots/ at 4 files, so a 5th file there breaks buildDossier (found by
+  main.ts failing). capture.mjs now writes it to the repo root.
+
+### (5) Border pattern — clearer
+- drawBorder (new) + cloudScroll: repeating xiangyun scroll band in muted
+  gold at the extreme edges (top 0-10, bottom 710-720, left 0-10, right
+  1270-1280) plus corner diamonds. Stays inside its 10 px band — clear of
+  the title, score, ticker text, shot label, BUILD stamp. Visible at
+  1280x720 and at 300 px (reads as a gold frame edge) without competing
+  with the ball/flippers/ramps/HUD.
+
+### (6) Shot-path reachability — every objective shootable (tests/reachability.test.mjs)
+- One shared 900 s bot run (bot.test.mjs policy, seed 12345), per-destination
+  counters via the sim event queue + stats.locks. ALL PASS.
+- Pier ramp 18 hits (1.34/60 s), Lighthouse ramp 7 (0.52/60 s), targets:
+  L #0 2 (0.15/60 s) ⚠️, A #1 24, N #2 55, T #3 58, E #4 53, R #5 78,
+  N #6 74; dock locks 20 (1.48/60 s); left culvert 24, right culvert 19.
+- ⚠️ Target L (#0, 86,215) nearly unreachable: 1-6 hits/900 s across 3 serve
+  seeds (vs 18-88 for every other target). No flipper-shot lane (both
+  flippers shoot up the middle); no ramp-exit feed (Pier exit fires
+  down-right, away from #0); the Pier ramp mouth sits in the only rising lane
+  below #0; the orbit guide deflects left-wall fallers rightward. Only route
+  in the data is the serve (hard-left serve-spread kick). NOT fixed this
+  round (would need a target-row redesign); the dock needs any 4 lanterns,
+  so #0 does not block Festival. Lighthouse ramp is low (7-9/900 s) but
+  clearly reachable. Per-path entry rates (same run): Pier 0.22/ball,
+  Lighthouse 0.08/ball, dock 0.24/ball, left culvert 0.29/ball, right
+  culvert 0.23/ball.
+
+### (7) Attract mode (self-play demo)
+- main.js attract controller + attractBot (~45 lines, reuses bot.test.mjs flip
+  policy: falling ball over a flipper noticed 85%, 0-90 ms late, flip held
+  ~80 ms, seeded LCG; plays the lowest ball; plunger auto-launches at power
+  0.72-0.88). Trigger: 10 s with no input (key/mouse/touch/hover) on the
+  title screen. Frozen ?shot= states never attract (screenshots stay
+  deterministic).
+- Label: DOM banner #demo-banner ("DEMO — ATTRACT MODE · PRESS ANY KEY TO
+  PLAY") + a DEMO event re-pushed into the ticker every ~6 s + screen-reader
+  #status. Exposed as window.__attract.active.
+- Safety: attract runs on the same game object but with game.storage = null
+  (saveHighs physically cannot persist) and highs/stats snapshotted at start;
+  a demo game-over restarts a fresh demo and drops demo scores from the
+  in-memory table. Any input exits IMMEDIATELY and is swallowed (the waking
+  press never flips/plunges/starts a game) + a 500 ms guard so a wake-up click
+  can't also press START. Exit restores the title screen exactly (fresh rules,
+  no balls, flippers/plunger released, real highs/storage/stats restored).
+- Playwright test (/tmp/attract.test.mjs, 29 checks, ALL PASS): 11.5 s idle ->
+  attract starts, banner visible, demo playing, storage null; over 8 s the
+  ball moved 114 px, flippers flipped 13x, score 71,000 -> 195,500, chain x3;
+  forced demo drain -> fresh demo, nothing in localStorage, highs still
+  defaults; KeyZ wake -> clean title (0 balls, score 0, no stuck
+  flippers/plunger); Space after waking starts a real game; M mutes/unmutes;
+  0 console errors / 0 failed / 0 off-origin.
+
+### (8) Music changes by mode (game/src/audio/music.js, NEW, Web Audio only)
+- Lookahead scheduler (100 ms tick, 0.3 s lookahead), triangle pads + sine
+  bass + sparse pentatonic plucks, master gain 0.5, gentle attacks. NO external
+  audio files, no network. Starts ONLY after the player's first interaction
+  (onFirstGesture -> music.start()); setMode() switches at the next bar
+  boundary. main.js picks the mode every frame from rules.festival/rules.mult.
+- Themes: harbour (normal play) — slow Am-F-C-G pad, 4 s/chord, no arpeggio,
+  soft pluck melody; festival (Festival multiball) — faster C-G-Am-F arpeggio,
+  1.6 s/chord (~120 BPM feel), brighter; tide5 (TIDE x5) — driving Am-G-F-E
+  arpeggio, 2 s/chord.
+- Mute: press M to mute/unmute; #music-status indicator bottom-right once
+  music has started ("♪ MUSIC ON — M TO MUTE" / "♪ MUSIC MUTED — M TO
+  UNMUTE"). Exposed as window.__music.
+
+### (9) High-score table reset + shot 4 staging fix
+- Capture uses a fresh browser context per page + localStorage.clear() via
+  addInitScript, so screenshots show the original table (DEFAULT_HIGHS in
+  rules.js: LANTERN 250,000 / HARBOUR 180,000 / PIER 120,000 / TIDE 80,000 /
+  GULL 50,000). Shots 1-3 show the original 5 names, no YOU.
+- Shot 4 staging had a stale LANTERN 342,000 (not the original 250,000) —
+  fixed to 250,000. Shot 4 now shows YOU 486,250 #1 (the staged game's own
+  score, by design) + LANTERN 250,000 / HARBOUR 180,000 / PIER 120,000 /
+  TIDE 80,000; GULL is displaced off the 5-row panel by the YOU entry.
+
+### Verification (fix round 2, all run by the parent after integration)
+- Tunnel 4/4 (5/5 runs after the serveKick removal); dock 12/12;
+  flipper-stuck 4/4; bounce 2/2; bumper 4/4; reachability ALL PASS.
+- Bot 900 s ALL PASS (17 games, 81 balls, 48 drains, avg ball 16.7 s,
+  ramp 10, target 313, bumper 161, sling 352, flipper shots 501, max chain
+  33, dock locks 12, festivals 0 — locks spread across games, same as fix
+  round 1; culvert 33, rank-ups 3, max rank Harbour Master, 43 auto-nudges,
+  0 tilts, worst step 49 ms).
+- Capture ALL PASS (real-mouse ball-hit minVy -586, rose 79 px; real touch
+  halves; contextmenu suppressed; plunger drag launches; 0 console errors,
+  0 failed requests, 0 off-origin). 4 screenshots 1280x720, ≤256 KiB
+  (1-cover 204,722; 2-action 204,023; 3-skillshot 200,212; 4-end 141,194)
+  + close-up 44,459 B at repo root. All 5 read by the parent at full size
+  and at 300 px.
+- main.ts twice byte-identical; dossier.json 1,169,036 bytes (under
+  1,572,864); 0 rmSync; 0 network refs in game/.
+- Screenshots read: (1) cover — TIDE x3, dock open 1 steel ball locked,
+  ball live-caught on left flipper, 4 lanterns lit, dragons + scales +
+  pearls + border + original high scores all read; (2) Festival — 3 steel
+  balls (one riding the fire dragon), TIDE x5, all 7 lanterns lit;
+  (3) culvert exit — steel ball just out of the right mouth with flash ring
+  + trail, "1 MORE TARGET TO OPEN" grammar correct, slingshots visibly
+  smaller; (4) game over 486,250, PILOT, PLAY AGAIN, YOU #1 + original
+  table; (5) close-up — steel ball unambiguously steel.
+- 3 biggest remaining weaknesses (honest): (1) Target L (#0) is nearly
+  unreachable (2 hits/900 s) — the far-left column has no flipper-shot lane;
+  (2) at 300 px the dragons read as dragons but the specifically *Chinese*
+  features (antlers, whiskers) are lost — only the coloured serpentine
+  bodies + heads survive shrinking; the ice dragon's head is busier than
+  the fire head; (3) the ball is still the smallest element in every frame
+  (steel helps, but it is r 10 on a 460x600 table); the dock's locked steel
+  ball reads dark at r 6 (dark rim dominates); the claw is subtle at
+  full-frame size (reads clearly only in the close-up).
+- NOT pushed, NOT submitted, NO bundle/check — parent handles those.

@@ -92,8 +92,12 @@ export function buildTable() {
   add(100, 530, 153, 548);
   add(360, 530, 307, 548);
   // Slingshot faces (also solid walls; the kick is applied on contact).
-  add(96, 458, 150, 512, 'sling-left');
-  add(364, 458, 310, 512, 'sling-right');
+  // Kept SHORT on purpose: a long face right above a flipper intercepts
+  // almost every ball flipped up from it, and the kick then fires the
+  // ball straight at the drain. A shorter face still kicks balls that hit
+  // it squarely, but a flipped ball can also fly past it up the table.
+  add(100, 463, 144, 507, 'sling-left');
+  add(360, 463, 316, 507, 'sling-right');
   // Plunger lane: divider and floor.
   add(408, 170, 408, 560);
   add(408, 560, 440, 560);
@@ -219,9 +223,17 @@ export function buildTable() {
     // flash — the surprise entry that breaks the ramps' symmetry. The
     // mouths sit in open playfield below the ramp mouths, clear of the
     // ramp mouth labels, the orbit guides and the slingshots.
+    // The RIGHT mouth is deliberately NOT under the Lighthouse ramp's
+    // fall lane: it sits at (300,430), left and below the ramp exit, so a
+    // served ball falling down the right side does not drop straight into
+    // it — the serve's ball used to enter the right culvert every time
+    // (the orbit guide funnels it there). At (300,430) the mouth is
+    // reachable from normal play (a ball flipped up from the right
+    // flipper, or one rolling down the centre-right, can enter it) but
+    // it is no longer the serve's automatic destination.
     culverts: [
       { x: 110, y: 395, r: 16, side: 'left' },
-      { x: 350, y: 395, r: 16, side: 'right' },
+      { x: 300, y: 430, r: 16, side: 'right' },
     ],
     plunger: { x: 424, restY: 550, topY: 150, laneLeft: 408, laneRight: 440 },
     kickbacks: [

@@ -6,22 +6,59 @@
 // (file:// shows a white screen because Chrome blocks module loading there —
 // that is not a defect, RULES.txt defines the run path as a static server).
 
-import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js?v=20261209e';
-import { drawFrame } from './render/renderer.js?v=20261209e';
-import { buildShot } from './render/shots.js?v=20261209e';
-import { createSynth } from './audio/synth.js?v=20261209e';
-import { createInput } from './input/input.js?v=20261209e';
+import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js?v=20261209f';
+import { createRules } from './sim/rules.js?v=20261209f';
+import { drawFrame } from './render/renderer.js?v=20261209f';
+import { buildShot } from './render/shots.js?v=20261209f';
+import { createSynth } from './audio/synth.js?v=20261209f';
+import { createMusic } from './audio/music.js?v=20261209f';
+import { createInput } from './input/input.js?v=20261209f';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const params = new URLSearchParams(location.search);
 const shotNum = parseInt(params.get('shot') || '0', 10);
 const synth = createSynth();
+const music = createMusic();
 
 let game;
 let shotLabel = null;
 let paused = false;
 let pointerMode = null;
+
+// ---- attract mode (demo self-play) + music state ----
+// Attract mode starts after ATTRACT_IDLE_MS with no input while the game
+// sits on the title screen. It plays a DEMO game the player never asked
+// for: it runs on the same game object but with storage detached (so a
+// demo game-over can never write to the real high-score table) and the
+// pre-demo highs/stats snapshotted, so exiting restores the title screen
+// exactly as it was — no balls consumed, no scores kept, nothing persisted.
+const ATTRACT_IDLE_MS = 10000;
+let attract = false;
+let lastInputAt = performance.now();
+let attractExitAt = 0; // a table click this soon after waking is the wake-up click, not a START press
+let attractSnap = null;
+let lastDemoPush = 0; // sim time of the last DEMO ticker event
+let musicMode = 'harbour';
+
+// DEMO banner (DOM, not canvas: renderer.js is owned by another agent).
+// pointer-events:none so it can never swallow a click meant for the game.
+const demoBanner = document.createElement('div');
+demoBanner.id = 'demo-banner';
+demoBanner.textContent = 'DEMO — ATTRACT MODE · PRESS ANY KEY TO PLAY';
+demoBanner.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);background:rgba(10,20,40,0.92);color:#ffd76a;border:1.5px solid #ffd76a;padding:8px 18px;border-radius:999px;font:800 16px system-ui,sans-serif;letter-spacing:.08em;z-index:10;display:none;pointer-events:none;white-space:nowrap;';
+document.body.appendChild(demoBanner);
+const statusEl = document.getElementById('status');
+// Small mute indicator, bottom-right; only shown once music has started.
+const musicStatus = document.createElement('div');
+musicStatus.id = 'music-status';
+musicStatus.style.cssText = 'position:fixed;right:12px;bottom:12px;color:#8fa3c8;font:700 12px system-ui,sans-serif;z-index:10;display:none;pointer-events:none;';
+document.body.appendChild(musicStatus);
+function showMusicStatus() {
+  if (!music.started) return;
+  musicStatus.style.display = 'block';
+  musicStatus.textContent = music.muted ? '♪ MUSIC MUTED — M TO UNMUTE' : '♪ MUSIC ON — M TO MUTE';
+}
 
 if (shotNum >= 1 && shotNum <= 4) {
   const built = buildShot(shotNum);
@@ -31,12 +68,14 @@ if (shotNum >= 1 && shotNum <= 4) {
   game = createGame(window.localStorage || null);
 }
 
-const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false, build: '20261209e' };
+const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false, build: '20261209f' };
 
-// Debug/test handle: the Playwright flipper check reads flipper state
-// through this (the input module's key bindings are verified headlessly).
+// Debug/test handles: the Playwright checks read flipper state, attract
+// state and music state through these.
 window.__game = game;
 window.__build = ui.build;
+window.__attract = { active: false };
+window.__music = music;
 
 // Drain the simulation's event queue into sounds.
 function pumpEvents() {
@@ -70,7 +109,27 @@ function pumpRuleSounds() {
 }
 
 const hooks = {
-  onFirstGesture() { synth.ensure(); },
+  // Any player input (key, mouse, touch) resets the attract idle timer.
+  // While attract mode runs, the input instead ends the demo immediately
+  // and is swallowed: it never also flips, plunges or starts a game.
+  // Returns true when it consumed the input by waking the game.
+  onInput() {
+    lastInputAt = performance.now();
+    if (attract) {
+      exitAttract();
+      return true;
+    }
+    return false;
+  },
+  onFirstGesture() {
+    synth.ensure();
+    music.start();
+    showMusicStatus();
+  },
+  onMute() {
+    music.toggleMute();
+    showMusicStatus();
+  },
   onFlipper(side, pressed) {
     setFlipper(game, side, pressed);
     if (pressed) synth.flipper();
@@ -121,6 +180,9 @@ const hooks = {
     }
   },
   onTableClick(x, y) {
+    // A click that just woke the game from attract mode is the wake-up
+    // click, not a START / PLAY AGAIN press.
+    if (performance.now() - attractExitAt < 500) return;
     // Buttons first.
     if (game.state === 'title' && x >= 520 && x <= 760 && y >= 360 && y <= 414) {
       hooks.onConfirm();
@@ -136,6 +198,161 @@ const hooks = {
 };
 
 const input = createInput(game, hooks);
+
+// ---- attract mode: demo self-play ----
+// The auto-player reuses the bot test's flip policy (tests/bot.test.mjs):
+// a falling ball over a flipper is noticed 85% of the time, 0-90 ms late,
+// and the flip is held ~80 ms — lively, human-like, never perfect, so the
+// demo drains sometimes and the table keeps showing drains, serves and
+// re-serves. It plays the lowest ball (Festival multiball has 3).
+const attractBot = {
+  seed: 987654321,
+  flipAt: { left: -1, right: -1 },
+  flipUntil: { left: 0, right: 0 },
+  plungerTarget: 0.78,
+  rand() {
+    this.seed = (this.seed * 1103515245 + 12345) & 0x7fffffff;
+    return this.seed / 0x7fffffff;
+  },
+  reset() {
+    this.flipAt = { left: -1, right: -1 };
+    this.flipUntil = { left: 0, right: 0 };
+    this.plungerTarget = 0.72 + this.rand() * 0.16; // 0.72-0.88: skill-shot zone
+  },
+  // Drive the sim's input object + plunger for one frame. Runs in main.js
+  // only — the sim itself is untouched.
+  tick(game, inputObj) {
+    const now = game.time; // sim seconds
+    if (game.state === 'serving') {
+      inputObj.left = false;
+      inputObj.right = false;
+      if (!game.plungerHeld) {
+        game.plungerHeld = true;
+      } else if (game.plungerPower >= this.plungerTarget) {
+        game.plungerHeld = false;
+        launchBall(game);
+      }
+      return;
+    }
+    if (game.state !== 'playing') {
+      inputObj.left = false;
+      inputObj.right = false;
+      return;
+    }
+    let ball = null;
+    for (const b of game.balls) if (!ball || b.y > ball.y) ball = b;
+    inputObj.left = false;
+    inputObj.right = false;
+    if (ball && ball.vy > 80 && ball.y > 470) {
+      if (ball.x < 235 && this.flipAt.left < 0 && this.rand() < 0.85) {
+        this.flipAt.left = now + this.rand() * 0.09;
+        this.flipUntil.left = this.flipAt.left + 0.08;
+      }
+      if (ball.x > 225 && this.flipAt.right < 0 && this.rand() < 0.85) {
+        this.flipAt.right = now + this.rand() * 0.09;
+        this.flipUntil.right = this.flipAt.right + 0.08;
+      }
+    }
+    if (now >= this.flipAt.left && now < this.flipUntil.left) inputObj.left = true;
+    else if (now >= this.flipUntil.left) this.flipAt.left = -1;
+    if (now >= this.flipAt.right && now < this.flipUntil.right) inputObj.right = true;
+    else if (now >= this.flipUntil.right) this.flipAt.right = -1;
+  },
+};
+
+// The DEMO label, also in the ticker: the ticker shows the last few rule
+// events while the game is talking, so re-pushing the demo event keeps it
+// visible there (kind 'info' makes no sound). Capped like pushEvent.
+function pushDemoEvent() {
+  game.rules.events.push({ time: game.rules.time, text: 'DEMO — ATTRACT MODE · PRESS ANY KEY TO PLAY', kind: 'info' });
+  if (game.rules.events.length > 40) game.rules.events.splice(0, game.rules.events.length - 40);
+  lastDemoPush = game.rules.time;
+}
+
+function showDemoBanner(on) {
+  demoBanner.style.display = on ? 'block' : 'none';
+  if (statusEl) statusEl.textContent = on ? 'Demo mode: the table is playing itself. Press any key to play.' : '';
+}
+
+function startAttract() {
+  if (attract || game.state !== 'title') return;
+  // Snapshot everything a demo game could touch, and detach storage so a
+  // demo game-over can never persist a score. The demo scores, chains and
+  // ranks still show live on the HUD — they are just discarded on exit.
+  attractSnap = {
+    highs: game.highs.map((h) => ({ ...h })),
+    storage: game.storage,
+    stats: { ...game.stats },
+  };
+  game.storage = null;
+  attract = true;
+  game.attract = true;
+  attractBot.reset();
+  startGame(game);
+  showDemoBanner(true);
+  pushDemoEvent();
+  window.__attract.active = true;
+}
+
+// A demo game ended: start a fresh demo game (the table never sits on a
+// GAME OVER screen in attract mode). The demo's in-memory high-score
+// entries are dropped so the demo never visibly pollutes the real table.
+function restartAttract() {
+  game.highs = attractSnap.highs.map((h) => ({ ...h }));
+  game.highRank = -1;
+  attractBot.reset();
+  startGame(game);
+  pushDemoEvent();
+}
+
+// Any player input ends the demo and restores the title screen exactly as
+// it was: fresh rules, no balls, no held flippers/plunger, the real highs
+// and storage back. The waking press is a user gesture, so it is also the
+// moment audio is allowed to start.
+function exitAttract() {
+  if (!attract) return;
+  attract = false;
+  game.attract = false;
+  setFlipper(game, 'left', false);
+  setFlipper(game, 'right', false);
+  input.input.left = false;
+  input.input.right = false;
+  game.plungerHeld = false;
+  game.plungerPower = 0;
+  game.plungerDir = 1;
+  game.rules = createRules();
+  game.balls = [];
+  game.state = 'title';
+  game.stateTimer = 0;
+  game.highs = attractSnap.highs;
+  game.storage = attractSnap.storage;
+  game.stats = attractSnap.stats;
+  game.highRank = -1;
+  game.finalScore = 0;
+  game.shake = 0;
+  game.tiltFlash = 0;
+  game.events = [];
+  attractExitAt = performance.now();
+  showDemoBanner(false);
+  window.__attract.active = false;
+  musicMode = 'harbour';
+  music.setMode('harbour');
+  synth.ensure();
+  music.start();
+  showMusicStatus();
+}
+
+// Music follows the game mode: Festival multiball gets the bright theme,
+// a maxed-out TIDE chain gets the driving theme, everything else the calm
+// harbour theme. Called every frame; setMode is cheap and only the change
+// matters (the theme itself switches at the next bar boundary).
+function updateMusicMode() {
+  const want = game.rules.festival ? 'festival' : (game.rules.mult >= 5 ? 'tide5' : 'harbour');
+  if (want !== musicMode) {
+    musicMode = want;
+    music.setMode(want);
+  }
+}
 
 // Pointer handling on the canvas (plunger drag + buttons + nudge).
 function canvasPos(e) {
@@ -166,6 +383,9 @@ canvas.addEventListener('pointerdown', (e) => {
 // on the game canvas so the right mouse button works as the right flipper.
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointermove', (e) => {
+  // A hover move with no button down is still player activity: it resets
+  // the attract idle timer, and it wakes the game from attract mode.
+  if (hooks.onInput()) return;
   if (!pointerMode) return;
   const p = canvasPos(e);
   input.onPointerMove(p.y, pointerMode);
@@ -199,6 +419,17 @@ function frame(now) {
   last = now;
   ui.time += dtMs / 1000;
   if (!ui.frozen && !paused) {
+    // Attract mode: 10 s of no input on the title screen starts the demo.
+    // (Frozen ?shot= states never attract — screenshots stay deterministic.)
+    if (!attract && game.state === 'title' && now - lastInputAt >= ATTRACT_IDLE_MS) {
+      startAttract();
+    }
+    if (attract) {
+      if (game.state === 'gameOver') restartAttract();
+      attractBot.tick(game, input.input);
+      // Keep the DEMO label in the ticker while the demo runs.
+      if (game.time - lastDemoPush > 6) pushDemoEvent();
+    }
     acc += dtMs / 1000;
     let n = 0;
     while (acc >= STEP && n < 40) {
@@ -209,6 +440,7 @@ function frame(now) {
     if (n >= 40) acc = 0; // never spiral after a long stall
     pumpEvents();
     pumpRuleSounds();
+    updateMusicMode();
   }
   drawFrame(ctx, game, ui);
   frames++;

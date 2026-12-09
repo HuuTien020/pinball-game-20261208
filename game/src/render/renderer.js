@@ -5,7 +5,7 @@
 // The renderer only reads the simulation state; it never mutates it, so a
 // future 3D renderer can read the same state. In frozen (screenshot) mode
 // every animation uses a fixed time so captures are deterministic.
-import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261209e';
+import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261209f';
 
 const W = 1280;
 const H = 720;
@@ -70,6 +70,100 @@ export function drawFrame(ctx, game, ui) {
   drawTicker(ctx, game, t, ui.frozen);
   if (ui.shotLabel) drawShotLabel(ctx, ui.shotLabel);
   drawOverlays(ctx, game, t, ui);
+  drawBorder(ctx);
+}
+
+// Polished steel ball: a bright specular near-white offset top-left, mid
+// silver-grey, and a dark steel rim — it must read as a heavy steel ball,
+// not a pale/white one. The glow halo (drawBalls) and the table shadow
+// stay with the caller; this draws the ball itself. The shine dot is
+// drawn separately (no shadow) so it stays crisp.
+function steelBallBody(ctx, x, y, r) {
+  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.25, '#e9edf1');
+  g.addColorStop(0.55, '#9aa7b5');
+  g.addColorStop(0.85, '#5d6b7a');
+  g.addColorStop(1, '#39434f');
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = '#1c2530';
+  ctx.lineWidth = Math.max(1.5, r * 0.18);
+  ctx.stroke();
+}
+
+function steelBallShine(ctx, x, y, r) {
+  ctx.beginPath();
+  ctx.arc(x - r * 0.35, y - r * 0.4, Math.max(1.5, r * 0.22), 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.fill();
+}
+
+// Xiangyun (auspicious cloud) scroll: a spiral curl with a flowing tail —
+// the traditional Chinese cloud motif, used in the skyline and the frame
+// border. Drawn at scale s (1 = ~26 px wide), centred at (x, y), with the
+// tail sweeping to the right; rotate it for the other frame edges.
+function cloudScroll(ctx, x, y, s, color) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5 * s;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(x, y, 4.5 * s, Math.PI * 0.15, Math.PI * 1.85);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, 2 * s, Math.PI * 0.9, Math.PI * 2.3);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + 4.5 * s, y - 1 * s);
+  ctx.quadraticCurveTo(x + 10 * s, y - 4.5 * s, x + 13 * s, y + 1 * s);
+  ctx.stroke();
+}
+
+// Ornamental oriental frame: a repeating xiangyun cloud-scroll band at
+// the extreme edges (top 0-10, bottom 710-720, left 0-10, right 1270-1280).
+// Muted gold, chunky enough to read at contact-sheet size, but thin and
+// low-contrast enough not to compete with the ball, flippers, ramps or
+// HUD. Clear of the title (y 36), score, ticker text (baseline 706), shot
+// label (y 66) and BUILD stamp (y 690): the motif stays inside its 10 px
+// band. Drawn last, on top of everything including the overlays, so it
+// frames the title and game-over screens too.
+function drawBorder(ctx) {
+  const col = 'rgba(255, 179, 71, 0.65)';
+  ctx.save();
+  for (let x = 14; x < W; x += 26) {
+    cloudScroll(ctx, x, 5, 0.85, col);
+    ctx.save();
+    ctx.translate(x, 715);
+    ctx.rotate(Math.PI);
+    cloudScroll(ctx, 0, 0, 0.85, col);
+    ctx.restore();
+  }
+  for (let y = 24; y < H; y += 26) {
+    ctx.save();
+    ctx.translate(5, y);
+    ctx.rotate(Math.PI / 2);
+    cloudScroll(ctx, 0, 0, 0.85, col);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(1275, y);
+    ctx.rotate(-Math.PI / 2);
+    cloudScroll(ctx, 0, 0, 0.85, col);
+    ctx.restore();
+  }
+  // Corner diamonds tie the four bands together.
+  ctx.fillStyle = col;
+  for (const [cx, cy] of [[5, 5], [1275, 5], [5, 715], [1275, 715]]) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 4);
+    ctx.lineTo(cx + 4, cy);
+    ctx.lineTo(cx, cy + 4);
+    ctx.lineTo(cx - 4, cy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawTopBar(ctx, game) {
@@ -204,12 +298,13 @@ function drawSkyline(ctx, x, y, w, h, t, frozen) {
   for (const [sx, sy] of stars) {
     ctx.fillRect(x + sx, y + sy, 2, 2);
   }
-  ctx.fillStyle = 'rgba(207, 224, 255, 0.10)';
-  for (const [cx, cy, cw] of [[70, 34, 52], [200, 22, 64], [300, 46, 44]]) {
-    ctx.beginPath();
-    ctx.ellipse(x + cx, y + cy, cw / 2, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  // Xiangyun (auspicious cloud) scrolls in the sky — the Eastern motif,
+  // cool ice-teal on the Pier side, warm gold on the Lighthouse side —
+  // replacing the plain soft cloud ellipses. Big enough to read as cloud
+  // scrolls, faint enough to stay behind the lighthouse and buildings.
+  cloudScroll(ctx, x + 70, y + 34, 2, 'rgba(159, 224, 226, 0.55)');
+  cloudScroll(ctx, x + 200, y + 22, 2, 'rgba(159, 224, 226, 0.45)');
+  cloudScroll(ctx, x + 285, y + 48, 2, 'rgba(255, 207, 125, 0.55)');
   // Moon.
   ctx.fillStyle = '#f4e9c8';
   ctx.beginPath();
@@ -640,9 +735,40 @@ function drawRamps(ctx, table, t, frozen) {
     ctx.lineJoin = 'round';
     ctx.stroke();
     ctx.globalAlpha = 1;
+    // Scales: overlapping scale arcs along the body, in a darker shade of
+    // the body colour — distinct scale rows, not a flat band. Two staggered
+    // rows flanking the centreline (offset ±6 px, sampled every ~13 px
+    // along the path), each arc bulging toward the tail so the rows
+    // interleave like fish scales. Chunky (r 8, 2 px) so the pattern
+    // survives shrinking to contact-sheet size.
+    ctx.strokeStyle = ice ? '#0e7a6e' : '#a83208';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const dx = (b.x - a.x) / segLen;
+      const dy = (b.y - a.y) / segLen;
+      const ang = Math.atan2(dy, dx);
+      const steps = Math.max(1, Math.floor(segLen / 13));
+      for (let k = 0; k <= steps; k++) {
+        const s = (k / steps) * segLen;
+        const row = ((i + k) % 2 === 0) ? 6 : -6;
+        const cx = a.x + dx * s + -dy * row;
+        const cy = a.y + dy * s + dx * row;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 8, ang - 1.15, ang + 1.15);
+        ctx.stroke();
+      }
+    }
+    // One clawed foot on the mid-body (rendering only): a leg reaching
+    // down from the body's inner edge with three visible claws.
+    drawDragonClaw(ctx, ramp, pal);
     // Spine spikes along the outer edge (away from the playfield centre).
+    // The neck spike (pts[1]) is skipped: the mane flows there instead.
     ctx.fillStyle = pal.accent;
     for (let i = 1; i < pts.length - 1; i += 2) {
+      if (i === 1) continue;
       const p = pts[i];
       const q = pts[Math.min(i + 1, pts.length - 1)];
       let nx = -(q.y - p.y);
@@ -724,13 +850,67 @@ function drawRamps(ctx, table, t, frozen) {
   }
 }
 
-// Dragon head at a ramp mouth. The ball rolls INTO the open mouth: the
-// upper jaw (snout) points up the ramp along the entry direction, the
-// lower jaw points back down toward the incoming ball, and the mouth
-// circle itself — ringed by the pulsing mouth ring drawn after this —
-// is the open mouth between them. Bold, simple shapes: a wedge head, a
-// gold eye, two horns, a few teeth. The head is drawn before the mouth
-// ring and the labels, so both stay readable on top.
+// Dragon claw: one leg with a foot and three visible claws on the
+// mid-body segment (path point 3, near the top corner). The leg reaches
+// down from the body's inner edge (toward the playfield centre) and ends
+// in a foot with three splayed white claws. Rendering only.
+function drawDragonClaw(ctx, ramp, pal) {
+  const p = ramp.path.pts[3];
+  // Inner normal: toward the playfield centre (230, 330).
+  let nx = 230 - p.x;
+  let ny = 330 - p.y;
+  const len = Math.hypot(nx, ny) || 1;
+  nx /= len;
+  ny /= len;
+  const bx = p.x + nx * 10;
+  const by = p.y + ny * 10;
+  const fx = p.x + nx * 30;
+  const fy = p.y + ny * 30;
+  ctx.save();
+  ctx.shadowColor = pal.glow;
+  ctx.shadowBlur = 8;
+  ctx.strokeStyle = pal.body;
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.lineTo(fx, fy);
+  ctx.stroke();
+  ctx.fillStyle = pal.body;
+  ctx.beginPath();
+  ctx.arc(fx, fy, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  // Three claws splaying from the foot: straight on, and ±35° each side.
+  ctx.fillStyle = '#f8f8f8';
+  const baseAng = Math.atan2(ny, nx);
+  for (const off of [-0.6, 0, 0.6]) {
+    const a = baseAng + off;
+    const tx = fx + Math.cos(a) * 11;
+    const ty = fy + Math.sin(a) * 11;
+    const px = Math.cos(a + Math.PI / 2);
+    const py = Math.sin(a + Math.PI / 2);
+    ctx.beginPath();
+    ctx.moveTo(fx + px * 2.5, fy + py * 2.5);
+    ctx.lineTo(fx - px * 2.5, fy - py * 2.5);
+    ctx.lineTo(tx, ty);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+// Dragon head at a ramp mouth — a full EASTERN (Chinese) dragon head, not
+// a flare of the body. The ball rolls INTO the open mouth: a big skull
+// with a long upper-jaw snout pointing up the ramp, a shorter lower jaw
+// angled down-out toward the incoming ball, and the dark mouth between
+// them. Branching antlers sweep back from the skull along the neck, two
+// long whiskers flow from the snout, a mane of flame tufts runs along the
+// outer edge of the neck, and a glowing pearl floats just ahead of the
+// snout — the classic dragon chasing the pearl. Bold, simple shapes, big
+// enough to read as a Chinese dragon at 1280x720 and at contact-sheet
+// size. The head is drawn before the mouth ring and the labels, so both
+// stay readable on top. The lower jaw is kept short and angled outward so
+// it clears the mouth label below it.
 function drawDragonHead(ctx, ramp, pal) {
   const m = ramp.mouth;
   const d = m.dir; // unit: the direction the ball enters (up into the ramp)
@@ -738,64 +918,217 @@ function drawDragonHead(ctx, ramp, pal) {
   let nx = -d.y;
   let ny = d.x;
   if ((m.x < 230 && nx > 0) || (m.x > 230 && nx < 0)) { nx = -nx; ny = -ny; }
+  // P(a, b): a px along the entry direction, b px along the outer normal.
+  const P = (a, b) => ({ x: m.x + d.x * a + nx * b, y: m.y + d.y * a + ny * b });
+  const headAng = Math.atan2(d.y, d.x);
+
+  // ---- lower jaw first (behind the mouth): a wedge from the mouth
+  // pointing back down toward the incoming ball, angled outward so its
+  // tip clears the mouth label below.
+  let tip = P(-18, 16);
+  let b1 = P(2, -14);
+  let b2 = P(2, 14);
   ctx.save();
   ctx.shadowColor = pal.glow;
   ctx.shadowBlur = 12;
   ctx.fillStyle = pal.body;
-  // Upper jaw / snout: a wedge from the mouth up along the entry
-  // direction, tapering to a point.
   ctx.beginPath();
-  ctx.moveTo(m.x - nx * 20, m.y - ny * 20);
-  ctx.lineTo(m.x + nx * 20, m.y + ny * 20);
-  ctx.lineTo(m.x + d.x * 44, m.y + d.y * 44);
+  ctx.moveTo(b1.x, b1.y);
+  ctx.lineTo(b2.x, b2.y);
+  ctx.lineTo(tip.x, tip.y);
   ctx.closePath();
   ctx.fill();
-  // Lower jaw: a shorter wedge pointing back down toward the incoming
-  // ball. Kept short (20 px) so it clears the mouth label below it.
+  // ---- dark mouth interior: the open gap between the jaws.
+  const mc = P(12, 3);
+  ctx.fillStyle = '#140b06';
   ctx.beginPath();
-  ctx.moveTo(m.x - nx * 16, m.y - ny * 16);
-  ctx.lineTo(m.x + nx * 16, m.y + ny * 16);
-  ctx.lineTo(m.x - d.x * 20, m.y - d.y * 20);
+  ctx.ellipse(mc.x, mc.y, 14, 7, headAng, 0, Math.PI * 2);
+  ctx.fill();
+  // ---- skull: a big round head at the mouth.
+  const sc = P(16, 0);
+  ctx.beginPath();
+  ctx.arc(sc.x, sc.y, 20, 0, Math.PI * 2);
+  ctx.fill();
+  // ---- upper jaw / snout: a long tapering wedge from the skull up the
+  // ramp, ending in a blunt nose.
+  const s1 = P(8, -15);
+  const s2 = P(8, 15);
+  const st = P(54, 0);
+  ctx.beginPath();
+  ctx.moveTo(s1.x, s1.y);
+  ctx.lineTo(P(48, -8).x, P(48, -8).y);
+  ctx.lineTo(st.x, st.y);
+  ctx.lineTo(P(48, 8).x, P(48, 8).y);
+  ctx.lineTo(s2.x, s2.y);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
-  // Eye: bright, on the upper jaw toward the outer side.
-  const ex = m.x + d.x * 20 + nx * 10;
-  const ey = m.y + d.y * 20 + ny * 10;
+  // Nostril on the snout's outer side.
+  const no = P(46, 7);
+  ctx.fillStyle = '#0a1428';
+  ctx.beginPath();
+  ctx.arc(no.x, no.y, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  // ---- teeth: white triangles on the snout's underside pointing down
+  // into the mouth, and on the lower jaw's top edge pointing up.
+  ctx.fillStyle = '#f8f8f8';
+  for (const a of [20, 30, 40]) {
+    const tp = P(a, 9);
+    ctx.beginPath();
+    ctx.moveTo(tp.x - 3.5, tp.y - 1);
+    ctx.lineTo(tp.x + 3.5, tp.y - 1);
+    ctx.lineTo(tp.x, tp.y + 7);
+    ctx.closePath();
+    ctx.fill();
+  }
+  for (const a of [-8, -2]) {
+    const tp = P(a, 8);
+    ctx.beginPath();
+    ctx.moveTo(tp.x - 3, tp.y + 1);
+    ctx.lineTo(tp.x + 3, tp.y + 1);
+    ctx.lineTo(tp.x, tp.y - 6);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // ---- eye: big and bright on the skull's outer side, with a dark pupil,
+  // a white glint, and a bold brow ridge above it.
+  const ec = P(14, 11);
   ctx.fillStyle = pal.eye;
   ctx.beginPath();
-  ctx.arc(ex, ey, 5, 0, Math.PI * 2);
+  ctx.arc(ec.x, ec.y, 6.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#0a1428';
   ctx.beginPath();
-  ctx.arc(ex + nx * 1.5, ey + ny * 1.5, 2.5, 0, Math.PI * 2);
+  ctx.arc(ec.x + 1.5, ec.y + 1, 3, 0, Math.PI * 2);
   ctx.fill();
-  // Horns: two thin spikes sweeping back from the head, flanking the
-  // open mouth.
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.beginPath();
+  ctx.arc(ec.x - 2, ec.y - 2.5, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pal.accent;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(ec.x, ec.y, 10, Math.PI * 1.05, Math.PI * 1.95);
+  ctx.stroke();
+  // ---- antlers (gạc): two branching antler horns sweeping back from the
+  // top of the skull along the neck, one fanning to each side. Thick
+  // accent strokes with round caps; each beam carries two tines.
+  ctx.strokeStyle = pal.accent;
+  ctx.lineWidth = 4.5;
+  ctx.lineCap = 'round';
+  for (const side of [-1, 1]) {
+    const base = P(2, side * 12);
+    const mid = P(16, side * 20);
+    const end = P(28, side * 26);
+    ctx.beginPath();
+    ctx.moveTo(base.x, base.y);
+    ctx.quadraticCurveTo(mid.x, mid.y, end.x, end.y);
+    ctx.stroke();
+    // Tines branch off the beam toward the back of the head.
+    const t1 = P(12, side * 18);
+    const t1e = P(4, side * 30);
+    ctx.beginPath();
+    ctx.moveTo(t1.x, t1.y);
+    ctx.lineTo(t1e.x, t1e.y);
+    ctx.stroke();
+    const t2 = P(22, side * 23);
+    const t2e = P(18, side * 34);
+    ctx.beginPath();
+    ctx.moveTo(t2.x, t2.y);
+    ctx.lineTo(t2e.x, t2e.y);
+    ctx.stroke();
+  }
+  // ---- long whiskers (râu dài): two flowing curves from the snout,
+  // sweeping out to the sides and back, each ending in a small curl.
+  ctx.strokeStyle = pal.accent;
+  ctx.lineWidth = 3;
+  for (const side of [-1, 1]) {
+    const w0 = P(48, side * 6);
+    const w1 = P(30, side * 34);
+    const w2 = P(8, side * 44);
+    ctx.beginPath();
+    ctx.moveTo(w0.x, w0.y);
+    ctx.quadraticCurveTo(w1.x, w1.y, w2.x, w2.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(w2.x, w2.y, 3, 0, Math.PI * 1.6);
+    ctx.stroke();
+  }
+  // ---- mane (bờm): flame tufts along the outer edge of the neck, from
+  // just behind the skull up the first body segment. Each tuft is a filled
+  // flame leaning away from the head (toward the tail), in the accent
+  // colour with a glow. Sampled along the path so the mane follows the
+  // neck's curve.
   ctx.fillStyle = pal.accent;
-  for (const s of [-1, 1]) {
-    const hx = m.x + nx * s * 12;
-    const hy = m.y + ny * s * 12;
-    ctx.beginPath();
-    ctx.moveTo(hx - d.x * 6, hy - d.y * 6);
-    ctx.lineTo(hx + d.x * 6, hy + d.y * 6);
-    ctx.lineTo(hx - d.x * 22 + nx * s * 8, hy - d.y * 22 + ny * s * 8);
-    ctx.closePath();
-    ctx.fill();
+  ctx.save();
+  ctx.shadowColor = pal.glow;
+  ctx.shadowBlur = 8;
+  const maneAt = [55, 80, 105, 130];
+  let walked = 0;
+  let seg = 0;
+  const pts = ramp.path.pts;
+  for (const target of maneAt) {
+    while (seg < pts.length - 1) {
+      const a = pts[seg];
+      const b = pts[seg + 1];
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      if (walked + segLen >= target) {
+        const f = (target - walked) / segLen;
+        const px = a.x + (b.x - a.x) * f;
+        const py = a.y + (b.y - a.y) * f;
+        const tx = (b.x - a.x) / segLen;
+        const ty = (b.y - a.y) / segLen;
+        // Outer normal at this point.
+        let mx = -ty;
+        let my = tx;
+        if (mx * (px - 230) + my * (py - 330) > 0) { mx = -mx; my = -my; }
+        const bx0 = px + mx * 13;
+        const by0 = py + my * 13;
+        const tipx = px + mx * 30 + tx * 8;
+        const tipy = py + my * 30 + ty * 8;
+        const bx1 = px + mx * 13 + tx * 12;
+        const by1 = py + my * 13 + ty * 12;
+        ctx.beginPath();
+        ctx.moveTo(bx0, by0);
+        ctx.quadraticCurveTo(px + mx * 26 + tx * 2, py + my * 26 + ty * 2, tipx, tipy);
+        ctx.quadraticCurveTo(px + mx * 22 + tx * 10, py + my * 22 + ty * 10, bx1, by1);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      }
+      walked += segLen;
+      seg++;
+    }
   }
-  // Teeth: small white triangles on the lower jaw's inner edge, pointing
-  // up toward the mouth.
-  ctx.fillStyle = '#f8f8f8';
-  for (const s of [-0.5, 0.5]) {
-    const tx = m.x + nx * s * 22 - d.x * 8;
-    const ty = m.y + ny * s * 22 - d.y * 8;
-    ctx.beginPath();
-    ctx.moveTo(tx - nx * 3, ty - ny * 3);
-    ctx.lineTo(tx + nx * 3, ty + ny * 3);
-    ctx.lineTo(tx + d.x * 7, ty + d.y * 7);
-    ctx.closePath();
-    ctx.fill();
-  }
+  ctx.restore();
+  // ---- pearl (ngọc): the glowing pearl the dragon chases, just ahead of
+  // the snout and slightly to the outer side, clear of the ball's lane.
+  const pc = P(62, 10);
+  ctx.save();
+  ctx.shadowColor = '#ffd97a';
+  ctx.shadowBlur = 16;
+  const pg = ctx.createRadialGradient(pc.x - 3, pc.y - 3, 1, pc.x, pc.y, 9);
+  pg.addColorStop(0, '#ffffff');
+  pg.addColorStop(0.55, '#ffe9a8');
+  pg.addColorStop(1, '#ffb347');
+  ctx.beginPath();
+  ctx.arc(pc.x, pc.y, 8.5, 0, Math.PI * 2);
+  ctx.fillStyle = pg;
+  ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(pc.x - 12, pc.y);
+  ctx.lineTo(pc.x - 6, pc.y);
+  ctx.moveTo(pc.x + 6, pc.y);
+  ctx.lineTo(pc.x + 12, pc.y);
+  ctx.moveTo(pc.x, pc.y - 12);
+  ctx.lineTo(pc.x, pc.y - 6);
+  ctx.moveTo(pc.x, pc.y + 6);
+  ctx.lineTo(pc.x, pc.y + 12);
+  ctx.stroke();
 }
 
 // Dragon tail at a ramp exit. The ball falls out at the tail: a tapering
@@ -866,13 +1199,9 @@ function drawDock(ctx, table, game, t, frozen) {
     const a = -Math.PI / 2 + (i - 1) * 0.9;
     const bx = d.x + Math.cos(a) * 8;
     const by = d.y + Math.sin(a) * 8;
-    ctx.beginPath();
-    ctx.arc(bx, by, 6, 0, Math.PI * 2);
-    ctx.fillStyle = '#f8f8f8';
-    ctx.fill();
-    ctx.strokeStyle = '#1a2436';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    // Locked balls are the same polished steel as the ball in play.
+    steelBallBody(ctx, bx, by, 6);
+    steelBallShine(ctx, bx, by, 6);
   }
   // Label above the basin.
   const label = r.festival ? 'FESTIVAL' : open ? 'DOCK OPEN' : 'DOCK';
@@ -1050,9 +1379,12 @@ function drawTargets(ctx, table, t) {
 }
 
 function drawSlings(ctx, table) {
+  // The slingshot faces were shrunk in table.js (left (100,463)-(144,507),
+  // right (360,463)-(316,507)); the renderer draws the same smaller
+  // triangles so the slingshots LOOK smaller, matching the collision.
   const defs = [
-    { pts: [[96, 458], [150, 512], [96, 540]], side: 'left' },
-    { pts: [[364, 458], [310, 512], [364, 540]], side: 'right' },
+    { pts: [[100, 463], [144, 507], [100, 540]], side: 'left' },
+    { pts: [[360, 463], [316, 507], [360, 540]], side: 'right' },
   ];
   for (const d of defs) {
     ctx.beginPath();
@@ -1182,29 +1514,17 @@ function drawBalls(ctx, game) {
     ctx.fill();
     // Ball, with a soft glow halo so it reads at contact-sheet size
     // (stronger while the chain is high). The halo is render-only: the
-    // ball's collision radius never changes.
+    // ball's collision radius never changes. The ball itself is polished
+    // steel: a silver-grey radial gradient with a dark steel rim and a
+    // crisp specular dot — a heavy steel ball, not a pale/white one.
     const bx = ball.x;
     const by = ball.y - z;
-    ctx.beginPath();
-    ctx.arc(bx, by, ball.r, 0, Math.PI * 2);
-    const g = ctx.createRadialGradient(bx - 3, by - 4, 1, bx, by, ball.r);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.7, '#dfe8f2');
-    g.addColorStop(1, '#9fb4cc');
-    ctx.fillStyle = g;
     ctx.save();
     ctx.shadowColor = game.rules.mult >= 3 ? 'rgba(255, 90, 60, 0.9)' : 'rgba(255, 200, 110, 0.9)';
     ctx.shadowBlur = game.rules.mult >= 5 ? 20 : 12;
-    ctx.fill();
+    steelBallBody(ctx, bx, by, ball.r);
     ctx.restore();
-    ctx.strokeStyle = '#1a2436';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    // Shine dot.
-    ctx.beginPath();
-    ctx.arc(bx - 3, by - 4, 2, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.fill();
+    steelBallShine(ctx, bx, by, ball.r);
   }
 }
 
@@ -1279,8 +1599,10 @@ function drawOverlays(ctx, game, t, ui) {
     text(ctx, 'N / arrows — nudge      P — pause      or click START', 640, 492, '400 14px system-ui, sans-serif', C.dim, 'center');
     // Build stamp: the version a player is actually running. If the mouse
     // flippers still do not work, this stamp tells us whether the tab is
-    // running the current build or a stale cached one.
-    text(ctx, `BUILD ${ui.build || ''} — ICE & FIRE DRAGONS`, 640, 690, '700 13px system-ui, sans-serif', C.dim, 'center');
+    // running the current build or a stale cached one. The letter comes
+    // from ui.build in main.js (bumped with the cache-bust version); the
+    // suffix names this build's theme.
+    text(ctx, `BUILD ${String(ui.build || '').toUpperCase()} — EASTERN DRAGONS`, 640, 690, '700 13px system-ui, sans-serif', C.dim, 'center');
   } else if (game.state === 'gameOver') {
     ctx.fillStyle = 'rgba(4,8,18,0.55)';
     ctx.fillRect(0, 0, W, H);

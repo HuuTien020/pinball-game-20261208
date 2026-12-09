@@ -4,7 +4,7 @@
 // few seconds interactively, then captures the 4 frozen ?shot= states.
 // Usage: node shots/capture.mjs [--serve-port 8901]
 // Screenshots land in screenshots/ as 1-cover.jpg .. 4-end.jpg (JPEG q85,
-// each must be <= 256 KiB).
+// each must be <= 256 KiB), plus steel-ball-closeup.jpg at the repo root.
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
@@ -73,6 +73,18 @@ const SHOTS = [
   { n: 2, name: '2-action.jpg', label: 'Lantern Festival multiball, 3 balls, x2' },
   { n: 3, name: '3-skillshot.jpg', label: 'culvert wormhole, ball out the other side' },
   { n: 4, name: '4-end.jpg', label: 'game over, rank Pilot + high scores' },
+  // Shot 5 — steel-ball close-up: the same frozen ?shot=3 state (ball just
+  // out of the culvert, with its trail), but the canvas is CSS-zoomed 4x
+  // around the ball so the steel rendering fills the frame. main.js only
+  // routes ?shot=1..4, so there is no ?shot=5 frozen state; the zoom is
+  // done here instead. The context renders at deviceScaleFactor 2 and the
+  // screenshot is taken at CSS scale, so the zoomed ball is rendered from
+  // a 2x backing store, not a 1x upscale.
+  // NOTE: the close-up is NOT a submission screenshot — the dossier caps
+  // screenshots/ at 4 files, so a 5th file there breaks buildDossier.
+  // It is written to the repo root instead (for Tien to inspect the steel
+  // ball), and screenshots/ keeps exactly the 4 standard shots.
+  { n: 3, name: 'steel-ball-closeup.jpg', dir: 'root', label: 'steel ball close-up, 4x zoom on the culvert ball', zoom: 4 },
 ];
 
 async function main() {
@@ -83,7 +95,12 @@ async function main() {
   const failures = [];
   try {
     // ---- interactive check: plain game, no ?shot= ----
-    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    // A fresh context per page (and localStorage cleared before any page
+    // script runs) so no earlier run's test-machine high scores can leak
+    // into this session: the submitted build must carry no test scores.
+    const iCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    await iCtx.addInitScript(() => { try { localStorage.clear(); } catch { /* no origin yet */ } });
+    const page = await iCtx.newPage();
     const consoleErrors = [];
     const failedRequests = [];
     const networkRequests = [];
@@ -302,10 +319,20 @@ async function main() {
     if (failedRequests.length) failures.push(`${failedRequests.length} failed requests`);
     if (networkRequests.length) failures.push(`${networkRequests.length} off-origin requests`);
     await page.close();
+    await iCtx.close();
 
     // ---- frozen shots ----
+    // Each shot gets its own fresh browser context (a clean profile:
+    // empty localStorage, cleared again before any page script runs), so
+    // the screenshots show the ORIGINAL high-score table (LANTERN /
+    // HARBOUR / PIER / TIDE / GULL) and no test-machine "YOU" scores.
     for (const shot of SHOTS) {
-      const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+      const sCtx = await browser.newContext({
+        viewport: { width: 1280, height: 720 },
+        deviceScaleFactor: shot.zoom ? 2 : 1,
+      });
+      await sCtx.addInitScript(() => { try { localStorage.clear(); } catch { /* no origin yet */ } });
+      const p = await sCtx.newPage();
       const errs = [];
       p.on('console', (m) => {
         if (m.type() === 'error') errs.push(m.text());
@@ -318,14 +345,33 @@ async function main() {
         failures.push(`shot ${shot.n}: __shotReady never fired`);
       }
       await p.waitForTimeout(300);
-      const out = path.join(shotsDir, shot.name);
-      await p.screenshot({ path: out, type: 'jpeg', quality: 85 });
+      const out = shot.dir === 'root' ? path.join(root, shot.name) : path.join(shotsDir, shot.name);
+      if (shot.zoom) {
+        // Close-up: CSS-zoom the canvas around the ball's screen position
+        // (table coords -> screen: TABLE_OX 402.33 + x*620/600, 56 + y*620/600).
+        // The canvas fills the viewport 1:1, so transform-origin in px is
+        // the screen position. Frozen mode does not redraw, and the zoom
+        // is compositor-level, so the frozen frame zooms as-is.
+        const ball = await p.evaluate(() => {
+          const b = window.__game.balls[0];
+          return { sx: (1280 - 460 * 620 / 600) / 2 + b.x * 620 / 600, sy: 56 + b.y * 620 / 600 };
+        });
+        await p.evaluate(({ sx, sy, z }) => {
+          const c = document.getElementById('game');
+          c.style.transformOrigin = `${sx}px ${sy}px`;
+          c.style.transform = `scale(${z})`;
+        }, { sx: ball.sx, sy: ball.sy, z: shot.zoom });
+        await p.waitForTimeout(300);
+        console.log(`  close-up zoom: ball screen (${Math.round(ball.sx)}, ${Math.round(ball.sy)}) scale ${shot.zoom}x`);
+      }
+      await p.screenshot({ path: out, type: 'jpeg', quality: 85, scale: shot.zoom ? 'css' : 'device' });
       const { size } = await import('node:fs').then((fs) => fs.promises.stat(out));
       const over = size > 262144;
       console.log(`shot ${shot.n} (${shot.label}): ${shot.name} ${size.toLocaleString()} bytes${over ? ' — OVER 256 KiB!' : ''} consoleErrors=${errs.length}`);
       if (over) failures.push(`shot ${shot.n} over 256 KiB (${size})`);
       if (errs.length) failures.push(`shot ${shot.n}: ${errs.length} console errors`);
       await p.close();
+      await sCtx.close();
     }
   } finally {
     await browser.close();

@@ -5,15 +5,15 @@
 // canvas, no DOM, no audio — a three.js renderer can replace the canvas one
 // later without touching this file. Pure JS, importable from Node tests.
 
-import { buildTable, pointAt, BALL_R } from './table.js?v=20261209e';
-import { sweptCircleSegment, reflect, circleCircle, capSpeed } from './physics.js?v=20261209e';
-import { closestOnSegment } from './vec.js?v=20261209e';
+import { buildTable, pointAt, BALL_R } from './table.js?v=20261209f';
+import { sweptCircleSegment, reflect, circleCircle, capSpeed } from './physics.js?v=20261209f';
+import { closestOnSegment } from './vec.js?v=20261209f';
 import {
   createRules, updateRules, onTargetHit, onRamp, onFlipperShot, onBumper,
   onSling, onSkillShot, onDrain, onKickback, onTilt, registerNudge,
   onDockLock, endFestival, onCulvert,
   loadHighs, saveHighs, insertHigh, BALLS_PER_GAME,
-} from './rules.js?v=20261209e';
+} from './rules.js?v=20261209f';
 
 export const STEP = 1 / 240; // fixed timestep
 const GRAVITY = 1900; // px/s^2, sloped-table gravity
@@ -30,7 +30,12 @@ const FLIP_DOWN_SPEED = 9; // rad/s
 const FLIPPER_HALF = 5; // flipper half-thickness for collision
 const BUMPER_FIRE = 500; // fixed pop-bumper impulse (Space Cadet style:
 // a hard kick away from the cap, not a bounce)
-const SLING_FIRE = 400; // fixed slingshot impulse
+const SLING_FIRE = 280; // fixed slingshot impulse — deliberately gentler
+// than the pop bumpers: a slingshot sits right above a flipper, so a hard
+// downward kick sends the ball straight at the drain before the player
+// can react. The kick is also more sideways than downward (see below),
+// so the ball goes across the table toward the other flipper instead of
+// straight down the middle.
 const CHAIN_FLIP_MIN_UP = 280; // upward speed that counts as a flipper shot
 
 export function createGame(storage) {
@@ -94,6 +99,22 @@ export function launchBall(game) {
   ball.vy = -(650 + power * 950);
   ball.vx = 0;
   ball.inLane = true;
+  // The serve must not always take the same path: the ball is flagged for
+  // a random sideways kick the moment it clears the gate (see stepBall),
+  // so it arcs slightly left or right over the arch and lands in different
+  // areas instead of always dropping down the right side into the right
+  // culvert. The kick is NOT applied here: while the ball is still in the
+  // plunger lane the lane walls would damp a sideways velocity to nothing
+  // in a few bounces. Power still sets the height, so the skill shot is
+  // unaffected. The randomisation is the serveSpread kick in stepBall:
+  // when the ball first falls from the arch (vy > 0, y < 200) it gets a
+  // strong random sideways kick, so the serve lands in a different part
+  // of the table every time. (An earlier small gate kick while rising was
+  // removed: it fired while the ball was still in the lane and pushed it
+  // left over the gate early, so its apex sat at y~140 and tunnel test D
+  // went flaky.)
+  ball.serveSpread = true;
+  ball.serveAt = game.time;
   const res = onSkillShot(game.rules, power);
   game.stats.maxChain = Math.max(game.stats.maxChain, game.rules.chain);
   game.state = 'playing';
@@ -350,10 +371,13 @@ function collideBallWalls(game, ball, p0x, p0y, p1x, p1y, dt) {
     }
   } else if (kind === 'wall' && ref.tag && ref.tag.startsWith('sling')) {
     const sling = ref.tag === 'sling-left'
-      ? { x: 0.55, y: 0.83, side: 'left' }
-      : { x: -0.55, y: 0.83, side: 'right' };
+      ? { x: 0.85, y: 0.53, side: 'left' }
+      : { x: -0.85, y: 0.53, side: 'right' };
     // Sling face: low restitution (0.3) — the fixed kick below is the
-    // slingshot's energy, not the bounce.
+    // slingshot's energy, not the bounce. The kick points mostly ACROSS
+    // the table (0.85 sideways, 0.53 down) so the ball heads toward the
+    // other flipper, where the player can save it, instead of straight
+    // down the middle at the drain.
     const r = reflect(vx, vy, hit.nx, hit.ny, 0.3);
     vx = r.vx + sling.x * SLING_FIRE;
     vy = r.vy + sling.y * SLING_FIRE;
@@ -398,6 +422,35 @@ function stepBall(game, ball, dt) {
   }
   ball.z = 0;
   if (ball.culvertCool > 0) ball.culvertCool -= dt;
+  // Serve randomisation: the moment a freshly launched ball clears the
+  // gate (first time above y=160) it gets a random sideways kick, so the
+  // serve arcs slightly left or right over the arch and the ball lands in
+  // Serve spread kick: when a freshly launched ball FIRST starts falling
+  // from the arch (vy turns positive while it is still high, y < 200),
+  // it gets a strong random sideways kick, so the serve leaves the arch
+  // in a different direction every time — left, centre or right — instead
+  // of always funnelling down the right side. It must fire HERE, at the
+  // top, not lower: by the time the ball has fallen to y=320 it has spent
+  // ~2 s bouncing around the arch and the orbit guide, and a kick there
+  // is erased by the right-side funnel (the guide + right wall + the
+  // right slingshot collect every ball to the same spot, x~297). Fires
+  // once, and only within 2.5 s of the launch. Cleared without firing if
+  // the ball is swallowed by a culvert or rides a ramp first (see below).
+  if (ball.serveSpread) {
+    if (game.time - (ball.serveAt || 0) > 2.5) {
+      ball.serveSpread = false;
+    } else if (ball.vy > 0 && ball.y < 200) {
+      // Strong (±700): the ball is moving fast and the arch is curved,
+      // so a gentle kick would be swallowed by the next arch bounce.
+      // The rightward half is wasted on the wall (the ball leaves the
+      // arch at x~420, right against it), but the leftward half sends
+      // the ball across the top at a different speed each serve, so the
+      // serve lands in a different part of the table instead of always
+      // funnelling down the right side into the right culvert.
+      ball.vx += (Math.random() - 0.5) * 1400;
+      ball.serveSpread = false;
+    }
+  }
   // Culvert transit: the ball is inside the pipe — hidden, no physics.
   // After 0.5 s it pops out of the other mouth with a flash.
   if (ball.inCulvert) {
@@ -500,6 +553,7 @@ function stepBall(game, ball, dt) {
     const speed = Math.hypot(ball.vx, ball.vy);
     if (into > 120 && speed > 150) {
       ball.onRamp = { ramp, t: 0 };
+      ball.serveSpread = false; // the ramp ride already randomises the exit
       onRamp(game.rules, ramp.name);
       game.stats.rampHits += 1;
       game.events.push({ time: game.time, text: '', kind: 'ramp', name: ramp.name });
@@ -558,6 +612,7 @@ function stepBall(game, ball, dt) {
           t: 0.5,
           exit: { x: other.x, y: other.y, dir: { x: other.side === 'left' ? -0.5 : 0.5, y: 1 } },
         };
+        ball.serveSpread = false; // the pipe already randomises the exit
         onCulvert(game.rules);
         game.stats.culvertHits += 1;
         game.events.push({ time: game.time, text: '', kind: 'culvert', x: m.x, y: m.y });
