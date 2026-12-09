@@ -6,14 +6,18 @@
 // Festival multiball (shot 2), the culvert wormhole (shot 3), and the
 // game-over frame with the Harbour rank (shot 4).
 
-import { createGame, startGame } from '../sim/sim.js';
-import { pointAt } from '../sim/table.js';
-import { DEFAULT_HIGHS } from '../sim/rules.js';
+import { createGame, startGame } from '../sim/sim.js?v=20261209e';
+import { pointAt } from '../sim/table.js?v=20261209e';
+import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261209e';
 
 function baseGame() {
   const game = createGame(null);
   // Past games only — no "YOU" entry mid-game; the current game is not over.
   game.highs = DEFAULT_HIGHS.map((h) => ({ ...h }));
+  // The pop-bumper cluster reads lit in every capture: the caps are
+  // mid-flash (flashUntil ahead of the frozen game.time), so the light
+  // rings and glowing caps show in the screenshots.
+  for (const b of game.table.bumpers) b.flashUntil = game.time + 10;
   return game;
 }
 

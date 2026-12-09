@@ -5,7 +5,7 @@
 // The renderer only reads the simulation state; it never mutates it, so a
 // future 3D renderer can read the same state. In frozen (screenshot) mode
 // every animation uses a fixed time so captures are deterministic.
-import { nextObjective, RANKS, rankProgress } from '../sim/rules.js';
+import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261209e';
 
 const W = 1280;
 const H = 720;
@@ -74,6 +74,16 @@ export function drawFrame(ctx, game, ui) {
 
 function drawTopBar(ctx, game) {
   ctx.fillStyle = '#0a1428';
+  ctx.fillRect(0, 0, W, TOP_H);
+  // Twin-dragons wash: a faint ice-to-fire gradient across the bar —
+  // cool teal on the Pier side, warm ember on the Lighthouse side —
+  // kept very muted so the title, score and pills stay the focus.
+  const wash = ctx.createLinearGradient(0, 0, W, 0);
+  wash.addColorStop(0, 'rgba(46, 196, 182, 0.16)');
+  wash.addColorStop(0.5, 'rgba(46, 196, 182, 0.04)');
+  wash.addColorStop(0.5, 'rgba(228, 87, 46, 0.04)');
+  wash.addColorStop(1, 'rgba(228, 87, 46, 0.16)');
+  ctx.fillStyle = wash;
   ctx.fillRect(0, 0, W, TOP_H);
   ctx.fillStyle = C.line;
   ctx.fillRect(0, TOP_H - 2, W, 2);
@@ -179,13 +189,26 @@ function drawSkyline(ctx, x, y, w, h, t, frozen) {
   ctx.fill();
   ctx.strokeStyle = C.line;
   ctx.stroke();
-  // Night sky with a few stars.
-  ctx.fillStyle = '#0a1730';
+  // Night sky, split like the twin dragons: cool ice on the left (Pier),
+  // warm ember on the right (Lighthouse). The gradient is the sky
+  // itself, so the whole panel reads as one harbour under two dragons.
+  const sky = ctx.createLinearGradient(x, 0, x + w, 0);
+  sky.addColorStop(0, '#0a1a33');
+  sky.addColorStop(0.5, '#0d1730');
+  sky.addColorStop(1, '#2a1608');
+  ctx.fillStyle = sky;
   ctx.fillRect(x + 2, y + 2, w - 4, h - 90);
+  // Stars, more of them, and a few soft clouds.
   ctx.fillStyle = '#cfe0ff';
-  const stars = [[30, 20], [90, 12], [150, 26], [210, 14], [260, 30], [320, 16], [350, 34], [180, 40]];
+  const stars = [[30, 20], [90, 12], [150, 26], [210, 14], [260, 30], [320, 16], [350, 34], [180, 40], [60, 44], [120, 8], [240, 44], [300, 42]];
   for (const [sx, sy] of stars) {
     ctx.fillRect(x + sx, y + sy, 2, 2);
+  }
+  ctx.fillStyle = 'rgba(207, 224, 255, 0.10)';
+  for (const [cx, cy, cw] of [[70, 34, 52], [200, 22, 64], [300, 46, 44]]) {
+    ctx.beginPath();
+    ctx.ellipse(x + cx, y + cy, cw / 2, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
   // Moon.
   ctx.fillStyle = '#f4e9c8';
@@ -225,19 +248,23 @@ function drawSkyline(ctx, x, y, w, h, t, frozen) {
   ctx.closePath();
   ctx.fill();
   ctx.restore();
-  // Buildings with lit windows.
+  // Buildings, varied heights, with lit windows in two tones: cool
+  // ice-blue windows on the Pier side, warm amber on the Lighthouse side.
   ctx.fillStyle = '#16294d';
-  const builds = [[90, 40, 46], [150, 58, 34], [200, 46, 52], [262, 66, 30], [310, 50, 44]];
+  const builds = [[90, 40, 46], [150, 58, 34], [200, 46, 52], [262, 66, 30], [310, 50, 44], [120, 30, 26], [232, 34, 40]];
   for (const [bx, bw, bh] of builds) {
     ctx.fillRect(x + bx, baseY - bh, bw, bh);
   }
-  ctx.fillStyle = C.gold;
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 18; i++) {
     const wx = x + 96 + ((i * 37) % 250);
     const wy = baseY - 8 - ((i * 23) % 52);
+    // Left half of the skyline = ice windows, right half = fire windows.
+    ctx.fillStyle = wx < x + w / 2 ? '#9fe0e2' : C.gold;
     ctx.fillRect(wx, wy, 4, 5);
   }
-  // Water with lantern reflections.
+  // Water with lantern reflections and wave crests: overlapping arcs
+  // that read as both waves and dragon scales — pale blue on the ice
+  // side, warm orange on the fire side.
   ctx.fillStyle = '#0d2a4a';
   ctx.fillRect(x + 2, baseY + 2, w - 4, h - (baseY - y) - 4);
   ctx.fillStyle = 'rgba(255, 179, 71, 0.7)';
@@ -245,6 +272,41 @@ function drawSkyline(ctx, x, y, w, h, t, frozen) {
     const rx = x + 40 + i * 68;
     const rw = 26 + ((i * 13) % 18);
     ctx.fillRect(rx, baseY + 12 + (i % 2) * 8, rw, 3);
+  }
+  ctx.lineWidth = 1.5;
+  for (let row = 0; row < 2; row++) {
+    const wy = baseY + 26 + row * 12;
+    for (let i = 0; i < 9; i++) {
+      const wx = x + 22 + i * 40;
+      const iceSide = wx < x + w / 2;
+      ctx.strokeStyle = iceSide ? 'rgba(159, 224, 226, 0.5)' : 'rgba(255, 157, 46, 0.5)';
+      ctx.beginPath();
+      ctx.arc(wx, wy, 12, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    }
+  }
+  // Distant boats: a small hull, a mast and a lantern each — one on the
+  // ice side (cool lantern), one on the fire side (warm lantern).
+  for (const [bx, lantern] of [[110, '#9fe0e2'], [290, '#ffb347']]) {
+    const by = baseY + 34;
+    ctx.fillStyle = '#0a1428';
+    ctx.beginPath();
+    ctx.moveTo(x + bx - 22, by);
+    ctx.lineTo(x + bx + 22, by);
+    ctx.lineTo(x + bx + 14, by + 8);
+    ctx.lineTo(x + bx - 14, by + 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#3a5a80';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x + bx, by);
+    ctx.lineTo(x + bx, by - 18);
+    ctx.stroke();
+    ctx.fillStyle = lantern;
+    ctx.beginPath();
+    ctx.arc(x + bx, by - 21, 3, 0, Math.PI * 2);
+    ctx.fill();
   }
   text(ctx, 'LANTERN HARBOUR — NIGHT PIER', x + 14, y + h - 8, '700 11px system-ui, sans-serif', C.dim);
 }
@@ -397,6 +459,42 @@ function drawRightPanel(ctx, game) {
       text(ctx, fmt(h.score), x + w - 4, yy, '700 13px system-ui, sans-serif', C.text, 'right');
     });
   }
+  // Twin-dragons emblem, in the space below the high scores (when the
+  // panel is not full): the two dragons as a yin-yang — ice teal on the
+  // left, fire red-orange on the right, each head at the other's tail.
+  // Decoration only; it never moves or resizes any panel content.
+  if (game.state !== 'gameOver' && game.state !== 'serving') {
+    const ex = x + w / 2;
+    const ey = 600;
+    ctx.fillStyle = C.panel2;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = C.gold;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = C.teal;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 17, Math.PI / 2, Math.PI * 1.5);
+    ctx.stroke();
+    ctx.strokeStyle = C.red;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 17, Math.PI * 1.5, Math.PI / 2);
+    ctx.stroke();
+    // Heads: teal head at the top of the red arc, red head at the bottom
+    // of the teal arc.
+    ctx.fillStyle = C.teal;
+    ctx.beginPath();
+    ctx.arc(ex, ey - 17, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = C.red;
+    ctx.beginPath();
+    ctx.arc(ex, ey + 17, 6, 0, Math.PI * 2);
+    ctx.fill();
+    text(ctx, 'SONG LONG · TWIN DRAGONS', ex, 646, '700 11px system-ui, sans-serif', C.gold, 'center');
+  }
 }
 
 function nextMult(chain) {
@@ -482,7 +580,7 @@ function drawTable(ctx, game, t, ui) {
   drawDock(ctx, table, game, t, ui.frozen);
   drawCulverts(ctx, table, game, t, ui.frozen);
   drawWalls(ctx, table);
-  drawBumpers(ctx, table, t, ui.frozen);
+  drawBumpers(ctx, table, game);
   drawTargets(ctx, table, t);
   drawSlings(ctx, table);
   drawPlunger(ctx, game);
@@ -496,17 +594,74 @@ function drawTable(ctx, game, t, ui) {
 function drawRamps(ctx, table, t, frozen) {
   for (const ramp of table.ramps) {
     const pts = ramp.path.pts;
-    // Translucent deck.
+    // The ramp IS a dragon: Pier is the ICE dragon (teal, pale ice-blue
+    // belly, frost crystals, cool glow), Lighthouse the FIRE dragon
+    // (red-orange, ember belly, flame flicks, warm glow). Rendering only
+    // — the guided path, the ball shadow and the scoring are untouched.
+    const ice = ramp.name === 'Pier Ramp';
+    const pal = ice
+      ? { body: '#2ec4b6', belly: '#9fe0e2', accent: '#d6f7ff', glow: '#7fe7e0', eye: '#aee9ff' }
+      : { body: '#e4572e', belly: '#ffb347', accent: '#ffcf7d', glow: '#ff8c42', eye: '#ffd97a' };
+    // Dragon body: a wide band along the guided path.
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.strokeStyle = ramp.color;
-    ctx.globalAlpha = 0.28;
-    ctx.lineWidth = 26;
+    ctx.strokeStyle = pal.body;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 30;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.stroke();
     ctx.globalAlpha = 1;
+    // Belly stripe: a paler band offset to the inner side of the body,
+    // so the ball's lane (the centreline) stays on the darker body
+    // colour and the white ball keeps its contrast.
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const q = pts[Math.min(i + 1, pts.length - 1)];
+      const dx = q.x - p.x;
+      const dy = q.y - p.y;
+      const len = Math.hypot(dx, dy) || 1;
+      // Inner normal: the perpendicular pointing toward the playfield
+      // centre (230, 330).
+      let nx = -dy / len;
+      let ny = dx / len;
+      if (nx * (p.x - 230) + ny * (p.y - 330) > 0) { nx = -nx; ny = -ny; }
+      const x = p.x + nx * 7;
+      const y = p.y + ny * 7;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = pal.belly;
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    // Spine spikes along the outer edge (away from the playfield centre).
+    ctx.fillStyle = pal.accent;
+    for (let i = 1; i < pts.length - 1; i += 2) {
+      const p = pts[i];
+      const q = pts[Math.min(i + 1, pts.length - 1)];
+      let nx = -(q.y - p.y);
+      let ny = q.x - p.x;
+      const len = Math.hypot(nx, ny) || 1;
+      nx /= len;
+      ny /= len;
+      if (nx * (p.x - 230) + ny * (p.y - 330) < 0) { nx = -nx; ny = -ny; }
+      const bx = p.x + nx * 16;
+      const by = p.y + ny * 16;
+      const tx = p.x + nx * 28;
+      const ty = p.y + ny * 28;
+      ctx.beginPath();
+      ctx.moveTo(bx - ny * 5, by + nx * 5);
+      ctx.lineTo(bx + ny * 5, by - nx * 5);
+      ctx.lineTo(tx, ty);
+      ctx.closePath();
+      ctx.fill();
+    }
     // Rails.
     ctx.strokeStyle = '#e8eef7';
     ctx.lineWidth = 2.5;
@@ -526,6 +681,9 @@ function drawRamps(ctx, table, t, frozen) {
       }
       ctx.stroke();
     }
+    // Dragon head at the mouth, tail at the exit.
+    drawDragonHead(ctx, ramp, pal);
+    drawDragonTail(ctx, ramp, pal);
     // Mouth ring (pulses when frozen? no — steady when frozen).
     const pulse = frozen ? 0.5 : 0.5 + 0.5 * Math.sin(t * 4);
     ctx.beginPath();
@@ -564,6 +722,116 @@ function drawRamps(ctx, table, t, frozen) {
     ctx.stroke();
     text(ctx, short, ramp.mouth.x + shift, my, '800 11px system-ui, sans-serif', ramp.color, 'center');
   }
+}
+
+// Dragon head at a ramp mouth. The ball rolls INTO the open mouth: the
+// upper jaw (snout) points up the ramp along the entry direction, the
+// lower jaw points back down toward the incoming ball, and the mouth
+// circle itself — ringed by the pulsing mouth ring drawn after this —
+// is the open mouth between them. Bold, simple shapes: a wedge head, a
+// gold eye, two horns, a few teeth. The head is drawn before the mouth
+// ring and the labels, so both stay readable on top.
+function drawDragonHead(ctx, ramp, pal) {
+  const m = ramp.mouth;
+  const d = m.dir; // unit: the direction the ball enters (up into the ramp)
+  // Outer normal: the perpendicular pointing away from the table centre.
+  let nx = -d.y;
+  let ny = d.x;
+  if ((m.x < 230 && nx > 0) || (m.x > 230 && nx < 0)) { nx = -nx; ny = -ny; }
+  ctx.save();
+  ctx.shadowColor = pal.glow;
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = pal.body;
+  // Upper jaw / snout: a wedge from the mouth up along the entry
+  // direction, tapering to a point.
+  ctx.beginPath();
+  ctx.moveTo(m.x - nx * 20, m.y - ny * 20);
+  ctx.lineTo(m.x + nx * 20, m.y + ny * 20);
+  ctx.lineTo(m.x + d.x * 44, m.y + d.y * 44);
+  ctx.closePath();
+  ctx.fill();
+  // Lower jaw: a shorter wedge pointing back down toward the incoming
+  // ball. Kept short (20 px) so it clears the mouth label below it.
+  ctx.beginPath();
+  ctx.moveTo(m.x - nx * 16, m.y - ny * 16);
+  ctx.lineTo(m.x + nx * 16, m.y + ny * 16);
+  ctx.lineTo(m.x - d.x * 20, m.y - d.y * 20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  // Eye: bright, on the upper jaw toward the outer side.
+  const ex = m.x + d.x * 20 + nx * 10;
+  const ey = m.y + d.y * 20 + ny * 10;
+  ctx.fillStyle = pal.eye;
+  ctx.beginPath();
+  ctx.arc(ex, ey, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0a1428';
+  ctx.beginPath();
+  ctx.arc(ex + nx * 1.5, ey + ny * 1.5, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  // Horns: two thin spikes sweeping back from the head, flanking the
+  // open mouth.
+  ctx.fillStyle = pal.accent;
+  for (const s of [-1, 1]) {
+    const hx = m.x + nx * s * 12;
+    const hy = m.y + ny * s * 12;
+    ctx.beginPath();
+    ctx.moveTo(hx - d.x * 6, hy - d.y * 6);
+    ctx.lineTo(hx + d.x * 6, hy + d.y * 6);
+    ctx.lineTo(hx - d.x * 22 + nx * s * 8, hy - d.y * 22 + ny * s * 8);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Teeth: small white triangles on the lower jaw's inner edge, pointing
+  // up toward the mouth.
+  ctx.fillStyle = '#f8f8f8';
+  for (const s of [-0.5, 0.5]) {
+    const tx = m.x + nx * s * 22 - d.x * 8;
+    const ty = m.y + ny * s * 22 - d.y * 8;
+    ctx.beginPath();
+    ctx.moveTo(tx - nx * 3, ty - ny * 3);
+    ctx.lineTo(tx + nx * 3, ty + ny * 3);
+    ctx.lineTo(tx + d.x * 7, ty + d.y * 7);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+// Dragon tail at a ramp exit. The ball falls out at the tail: a tapering
+// tail (two shrinking circles) extends from the path end along the exit
+// direction, ending in a small accent fin. Kept short so the two tails
+// — which point toward each other across the table centre — stay
+// distinct.
+function drawDragonTail(ctx, ramp, pal) {
+  const e = ramp.exit;
+  const d = e.dir; // unit: the direction the ball leaves (down toward the table)
+  ctx.save();
+  ctx.shadowColor = pal.glow;
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = pal.body;
+  const radii = [11, 8];
+  for (let i = 0; i < 2; i++) {
+    const cx = e.x + d.x * (9 + i * 10);
+    const cy = e.y + d.y * (9 + i * 10);
+    ctx.beginPath();
+    ctx.arc(cx, cy, radii[i], 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  // Tail fin: a small diamond at the tip.
+  const fx = e.x + d.x * 30;
+  const fy = e.y + d.y * 30;
+  const nx = -d.y;
+  const ny = d.x;
+  ctx.fillStyle = pal.accent;
+  ctx.beginPath();
+  ctx.moveTo(fx + d.x * 10, fy + d.y * 10);
+  ctx.lineTo(fx + nx * 8, fy + ny * 8);
+  ctx.lineTo(fx - d.x * 6, fy - d.y * 6);
+  ctx.lineTo(fx - nx * 8, fy - ny * 8);
+  ctx.closePath();
+  ctx.fill();
 }
 
 // The DOCK (phase C): a circular basin in the open centre of the table.
@@ -696,9 +964,37 @@ function drawWalls(ctx, table) {
   }
 }
 
-function drawBumpers(ctx, table, t, frozen) {
+function drawBumpers(ctx, table, game) {
+  // Space Cadet pop bumpers: a big round cap on a dark base skirt, ringed
+  // by a light ring that flares on every hit. The three caps form the
+  // classic triangle cluster in the mid-field. Hot = the bumper fired
+  // within the last 0.18 s of sim time (the sim sets b.flashUntil on a
+  // hit; the shot staging sets it to light the cluster in a frozen
+  // capture). The old _bumperFlash mechanism was never set anywhere, so
+  // the bumpers never flashed — this replaces it.
   for (const b of table.bumpers) {
-    const hot = table._bumperFlash && table._bumperFlash[b.x] && (frozen ? true : (performance.now() - table._bumperFlash[b.x]) < 180);
+    const hot = b.flashUntil !== undefined && game.time < b.flashUntil;
+    // Base skirt: the bumper sits on a dark raised base.
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r + 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#241a08';
+    ctx.fill();
+    ctx.strokeStyle = '#3a2c12';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // Light ring: the Space Cadet ring that lights up on every hit.
+    ctx.save();
+    if (hot) {
+      ctx.shadowColor = '#ffd97a';
+      ctx.shadowBlur = 26;
+    }
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r + 1, 0, Math.PI * 2);
+    ctx.strokeStyle = hot ? '#ffe9a8' : 'rgba(255, 179, 71, 0.4)';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.restore();
+    // Cap: a bright round cap, glowing when hot.
     ctx.save();
     if (hot) {
       ctx.shadowColor = C.gold;
@@ -707,25 +1003,28 @@ function drawBumpers(ctx, table, t, frozen) {
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
     const g = ctx.createRadialGradient(b.x - 6, b.y - 8, 2, b.x, b.y, b.r);
-    g.addColorStop(0, '#ffe9a8');
-    g.addColorStop(0.55, C.gold);
-    g.addColorStop(1, '#b96a00');
+    if (hot) {
+      g.addColorStop(0, '#fffbe8');
+      g.addColorStop(0.55, '#ffd97a');
+      g.addColorStop(1, '#ff9d2e');
+    } else {
+      g.addColorStop(0, '#ffe9a8');
+      g.addColorStop(0.55, C.gold);
+      g.addColorStop(1, '#b96a00');
+    }
     ctx.fillStyle = g;
     ctx.fill();
     ctx.restore();
+    // Rim + highlight, so the cap reads as a dome even when cold.
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
     ctx.strokeStyle = '#7a4a00';
     ctx.lineWidth = 2;
     ctx.stroke();
-    // Lantern ribs.
-    ctx.strokeStyle = 'rgba(122,74,0,0.6)';
-    ctx.lineWidth = 1.5;
-    for (let i = -1; i <= 1; i++) {
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r - 6, -0.9 + i * 0.5, 0.9 + i * 0.5);
-      ctx.stroke();
-    }
+    ctx.beginPath();
+    ctx.arc(b.x - 7, b.y - 9, 5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fill();
   }
 }
 
@@ -978,6 +1277,10 @@ function drawOverlays(ctx, game, t, ui) {
     text(ctx, 'Z / Shift — left flipper      / . / Shift — right flipper', 640, 444, '400 16px system-ui, sans-serif', C.text, 'center');
     text(ctx, 'Left / right click or touch a table half — flippers      SPACE — plunger', 640, 468, '400 16px system-ui, sans-serif', C.text, 'center');
     text(ctx, 'N / arrows — nudge      P — pause      or click START', 640, 492, '400 14px system-ui, sans-serif', C.dim, 'center');
+    // Build stamp: the version a player is actually running. If the mouse
+    // flippers still do not work, this stamp tells us whether the tab is
+    // running the current build or a stale cached one.
+    text(ctx, `BUILD ${ui.build || ''} — ICE & FIRE DRAGONS`, 640, 690, '700 13px system-ui, sans-serif', C.dim, 'center');
   } else if (game.state === 'gameOver') {
     ctx.fillStyle = 'rgba(4,8,18,0.55)';
     ctx.fillRect(0, 0, W, H);

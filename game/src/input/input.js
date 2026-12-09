@@ -159,6 +159,24 @@ export function createInput(game, hooks) {
   function onPointerMove(y, mode) {
     if (mode === 'plunger') hooks.onPlungerDrag(y);
   }
+  // A pointer that is cancelled (or whose capture is lost) must never
+  // leave a flipper held up: release whatever that pointer was holding,
+  // exactly as a pointerup would.
+  function onPointerCancel(mode) {
+    if (mode === 'plunger') {
+      hooks.onPlungerUp();
+      return;
+    }
+    if (mode === 'flipper-left') release('left');
+    if (mode === 'flipper-right') release('right');
+  }
+  // Losing the window (Alt-Tab, clicking outside) releases every held
+  // control, so no flipper stays up and no plunger stays charged.
+  function onBlur() {
+    release('left');
+    release('right');
+    hooks.onPlungerUp();
+  }
 
-  return { input, onPointerDown, onPointerUp, onPointerMove };
+  return { input, onPointerDown, onPointerUp, onPointerMove, onPointerCancel, onBlur };
 }

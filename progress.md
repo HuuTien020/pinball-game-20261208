@@ -315,3 +315,79 @@ All 1280×720, JPEG q85, each ≤256 KiB. Checklist:
   contact-sheet size; (3) shot 2's Festival reads as 3 balls only if the
   viewer finds all three — the mid-table ball is small and the ramp ball
   sits on the red ramp band.
+
+## Fix round 2026-12-09 evening — Tien playtest (5 issues + pop bumpers)
+- (1) Mouse flipper: real Playwright mouse (page.mouse, real CDP input) works
+  end-to-end locally — left/right engage the correct flipper, hold 500 ms,
+  release on mouseup, flipper actually hits a resting ball (min vy -651,
+  ball rose 84 px in the capture check), context menu suppressed
+  (defaultPrevented=true on a real right-click), keys Z/Shift/Slash/Period/
+  ShiftRight/NumpadDivide all work, 0 console errors. Live Pages code
+  verified to contain the fix (same byte sizes; pointerType/setPointerCapture
+  present). Root cause: STALE CODE in Tien's session — he played version A
+  at 16:28 (no mouse flipper; clicks were nudges) and likely kept the tab
+  open; GitHub Pages sends Cache-Control: max-age=600. Robustness fixes:
+  cache-bust the whole module graph (?v=20261209e on the entry script + all
+  14 static imports), a visible BUILD 20261209E stamp on the title screen,
+  pointercancel/lostpointercapture/window-blur handlers release stuck
+  flippers/plunger. Parent must tell Tien to hard-reload / close the old tab.
+- (2) Ball stuck at flippers: genuine wedge at (140,530)/(320,530) — the
+  pocket between the inlane guide end, slingshot bottom, pivot circle and
+  the raised flipper; nearRaisedFlipper exempted it from auto-nudge forever.
+  Fixes: inlane guides now end exactly at the pivots (no notch); flipper
+  GRIP — a ball resting on a raised (held) flipper is held by static
+  friction (tangential velocity damped 90% when the flipper is settled at
+  active and the ball is slow), so a live catch no longer rolls into the
+  pocket; anti-stuck nudge is now DIRECTED toward the flipper tip/centre
+  near ANY flipper (raised: 6 s wait; lowered: 3.5 s) — a random nudge could
+  push the ball back into the pocket, which made the live-catch test flaky
+  (~50% fail). flipper-stuck test 10/10 PASS.
+- (3) Bounce/trail: WALL_REST 0.35->0.25, target restitution 0.5->0.35, sling
+  0.4->0.3, ramp/culvert rim 0.3->0.25, ROLL_FRICTION 0.12->0.18; trail now
+  1 point per 4th substep, capped at 12. Drop 350 px: first rebound
+  48 px (13.7%) -> 19 px (5.4%), settles 0.74 s; trail 16 pts -> 12 pts
+  spanning 183-196 ms. MAX_SPEED 1400, flipper snap 60-80 ms, TIDE rules
+  unchanged. bounce test ALL PASS.
+- (4) Dragon ramps: Pier = ICE dragon (teal #2ec4b6, pale ice-blue belly,
+  frost-white spikes, cool glow), Lighthouse = FIRE dragon (red-orange
+  #e4572e, ember-gold belly, flame spikes, warm glow). Open mouth at the
+  ramp entry (upper-jaw snout up the ramp, lower jaw toward the ball, mouth
+  ring between them, gold eye, horns, teeth), body along the guided path
+  (belly stripe offset to the inner side so the white ball keeps contrast),
+  tail at the exit (tapering circles + accent fin). Rendering only;
+  physics/scoring/TIDE unchanged. Shot 2 re-staged (ball on the fire
+  dragon). Weakness: the heads read as a flare of the body rather than a
+  distinct open-jawed head at a glance — the eye/horns/teeth are small.
+- (5) Background: richer + twin-dragons theme. Skyline: ice->fire sky
+  gradient, 12 stars, clouds, 7 buildings with two-tone windows (ice-blue
+  left / amber right), 2 boats with lanterns, wave/scale arcs (pale blue
+  ice side / warm orange fire side). Top bar: faint ice->fire wash.
+  Right panel: SONG LONG twin-dragons yin-yang emblem below HIGH SCORES.
+  No HUD/table/rule-card moved or resized. Background stays behind the
+  playfield and score.
+- (6) Space Cadet pop bumpers: the existing 3-bumper triangle
+  (140,280)/(230,255)/(320,280) IS the cluster — no 4th bumper (dock,
+  ramp mouths, target row leave no room). Reworked to Space Cadet style:
+  dark base skirt, light ring that flares on hit, bright domed cap with
+  highlight (lantern ribs removed). Kick 430->500 fixed impulse; flash
+  actually wired now (b.flashUntil, sim time — the old _bumperFlash was
+  never set anywhere, so bumpers never flashed). Sound already existed
+  (synth.bumper). Points flat 1,000, NEVER feeds the TIDE chain (verified
+  by test: chain 0->0, mult x1->x1). Bumper test ALL PASS (kick 862 px/s,
+  flash set, cooldown caps at 7 hits/s). A/B: kick 430 vs 500 barely
+  changes drains (48 vs 49) — the stronger kick does not drain faster;
+  the avg-ball-time drop (19.9 -> 16.2 s) is the grip fixing pocket-stuck
+  (balls no longer waste time wedged).
+- Verified: tunnel 4/4; dock 12/12; flipper-stuck 4/4 (10/10 runs);
+  bounce 2/2; bumper 4/4; bot 900 s ALL PASS (17 games, 89 balls, 49
+  drains, avg ball 16.2 s, 73 bumper hits, 10 locks, 0 festivals,
+  99 culvert hits, max rank Harbour Master, 31 auto-nudges, 0 tilts);
+  capture ALL PASS (real-mouse ball-hit 84 px rise, real touch via CDP,
+  real right-click contextmenu, plunger drag launches, 0 console errors,
+  0 failed requests, 0 off-origin); main.ts twice byte-identical;
+  dossier.json 1,009,775 bytes (under 1,572,864); 0 rmSync; 0 network refs.
+- Weaknesses seen in the new screenshots: (1) dragon heads are subtle —
+  the open mouth reads as a flare, not a distinct jawed head, at a glance;
+  (2) the ball is still the smallest element in every frame; (3) the
+  skyline's ice/fire split is quieter than the dragons themselves.
+- NOT pushed, NOT submitted, NO bundle/check — parent handles those.

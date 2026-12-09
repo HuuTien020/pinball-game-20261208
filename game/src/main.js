@@ -6,11 +6,11 @@
 // (file:// shows a white screen because Chrome blocks module loading there —
 // that is not a defect, RULES.txt defines the run path as a static server).
 
-import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js';
-import { drawFrame } from './render/renderer.js';
-import { buildShot } from './render/shots.js';
-import { createSynth } from './audio/synth.js';
-import { createInput } from './input/input.js';
+import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js?v=20261209e';
+import { drawFrame } from './render/renderer.js?v=20261209e';
+import { buildShot } from './render/shots.js?v=20261209e';
+import { createSynth } from './audio/synth.js?v=20261209e';
+import { createInput } from './input/input.js?v=20261209e';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -31,11 +31,12 @@ if (shotNum >= 1 && shotNum <= 4) {
   game = createGame(window.localStorage || null);
 }
 
-const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false };
+const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false, build: '20261209e' };
 
 // Debug/test handle: the Playwright flipper check reads flipper state
 // through this (the input module's key bindings are verified headlessly).
 window.__game = game;
+window.__build = ui.build;
 
 // Drain the simulation's event queue into sounds.
 function pumpEvents() {
@@ -174,6 +175,19 @@ canvas.addEventListener('pointerup', (e) => {
   input.onPointerUp(p.x, p.y, pointerMode);
   pointerMode = null;
 });
+// A cancelled pointer (or one whose capture is lost) must never leave a
+// flipper held up — release it the same way as a pointerup.
+canvas.addEventListener('pointercancel', (e) => {
+  input.onPointerCancel(pointerMode);
+  pointerMode = null;
+});
+canvas.addEventListener('lostpointercapture', (e) => {
+  input.onPointerCancel(pointerMode);
+  pointerMode = null;
+});
+// Losing the window (Alt-Tab, clicking outside) releases every held
+// control so nothing stays stuck on return.
+window.addEventListener('blur', () => input.onBlur());
 
 // ---- frame loop: fixed timestep, 4 substeps per 60 fps frame ----
 let last = performance.now();

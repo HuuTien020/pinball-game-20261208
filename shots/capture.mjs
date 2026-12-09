@@ -179,29 +179,85 @@ async function main() {
     }
     await checkMouse('left', 'left', 'mouse left');
     await checkMouse('right', 'right', 'mouse right');
+    // Real-mouse ball hit: rest the ball just above the left flipper,
+    // then press the REAL left mouse button while a frame-by-frame
+    // recorder watches the ball. The flipper must actually HIT it
+    // (negative vy, the ball rises), not just set a pressed flag — the
+    // synthetic check could never prove this.
+    async function checkMouseHitsBall() {
+      if (!(await ensurePlaying())) { flipperFails.push('mouse ball-hit: could not reach playing state'); return; }
+      await page.evaluate(() => {
+        const g = window.__game;
+        const b = g.balls[0];
+        const f = g.table.flippers[0];
+        f.angle = f.rest; f.target = f.rest; f.pressed = false;
+        b.x = 187; b.y = 540; b.vx = 0; b.vy = 0; b.trail = [];
+      });
+      const recPromise = page.evaluate(() => {
+        return new Promise((resolve) => {
+          const g = window.__game;
+          // Rise is measured from the ball's LOWEST point before the hit
+          // (it falls onto the flipper first), not from the placement y —
+          // measuring from the placement y understates the rise by the
+          // fall distance and failed a good hit.
+          const rec = { minVy: 0, minY: 1e9, preHitLowY: 0, hit: false, n: 0 };
+          const t0 = performance.now();
+          function tick() {
+            rec.n++;
+            const bb = g.balls[0];
+            if (bb) {
+              if (!rec.hit && bb.vy < -100) rec.hit = true;
+              if (!rec.hit) rec.preHitLowY = Math.max(rec.preHitLowY, bb.y);
+              else rec.minY = Math.min(rec.minY, bb.y);
+              rec.minVy = Math.min(rec.minVy, bb.vy);
+            }
+            if (performance.now() - t0 < 700) requestAnimationFrame(tick);
+            else resolve(rec);
+          }
+          requestAnimationFrame(tick);
+        });
+      });
+      // Let the ball settle onto the lowered flipper before pressing
+      // (200 ms, as in the probe that measured a clean 73 px rise).
+      await page.waitForTimeout(200);
+      await page.mouse.move(640, 400);
+      await page.mouse.down({ button: 'left' });
+      const rec = await recPromise;
+      await page.mouse.up({ button: 'left' });
+      const rose = Math.round(rec.preHitLowY - rec.minY);
+      console.log(`  mouse ball-hit: minVy=${Math.round(rec.minVy)} rose=${rose}px frames=${rec.n}`);
+      if (!(rec.minVy < -150 && rose > 40)) {
+        flipperFails.push(`mouse ball-hit: flipper did not hit the ball (minVy=${Math.round(rec.minVy)} rose=${rose}px)`);
+      }
+    }
+    await checkMouseHitsBall();
     // Context menu suppressed on the canvas (right-click must flip, not
-    // open a menu).
-    const ctxPrevented = await page.evaluate(() => {
-      const c = document.getElementById('game');
-      const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
-      c.dispatchEvent(e);
-      return e.defaultPrevented;
+    // open a menu). A REAL right-click: a window-level listener (bubble
+    // phase, so it runs after the canvas handler) records whether the
+    // event was already prevented.
+    await page.evaluate(() => {
+      window.__ctxSeen = null;
+      window.addEventListener('contextmenu', (e) => { window.__ctxSeen = e.defaultPrevented; }, { once: true });
     });
-    if (!ctxPrevented) flipperFails.push('contextmenu not prevented on canvas');
-    // Touch / pen: press on a table half flips that side (synthetic
-    // pointer events; the canvas setPointerCapture is guarded for these).
+    await page.mouse.move(640, 400);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.up({ button: 'right' });
+    await page.waitForTimeout(100);
+    const ctxSeen = await page.evaluate(() => window.__ctxSeen);
+    if (ctxSeen !== true) flipperFails.push('contextmenu not prevented on canvas (real right-click)');
+    // Touch / pen: a REAL touch (CDP Input.dispatchTouchEvent, held
+    // 120 ms) on a table half flips that side. No synthetic PointerEvent.
     async function checkTouch(clientX, side, label) {
       if (!(await ensurePlaying())) { flipperFails.push(`${label}: could not reach playing state`); return; }
-      const r = await page.evaluate(({ cx, idx }) => {
-        const c = document.getElementById('game');
-        c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 99, pointerType: 'touch', clientX: cx, clientY: 400, button: 0 }));
-        const pressed = window.__game.table.flippers[idx].pressed;
-        c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 99, pointerType: 'touch', clientX: cx, clientY: 400, button: 0 }));
-        const released = !window.__game.table.flippers[idx].pressed;
-        return { pressed, released };
-      }, { cx: clientX, idx: side === 'left' ? 0 : 1 });
-      if (!r.pressed) flipperFails.push(`${label}: touch down did not engage ${side}`);
-      if (!r.released) flipperFails.push(`${label}: touch up did not release ${side}`);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: clientX, y: 400, id: 1 }] });
+      await page.waitForTimeout(120);
+      let s = await flipperState();
+      if (!s[side].pressed) flipperFails.push(`${label}: real touch down did not engage ${side}`);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(60);
+      s = await flipperState();
+      if (s[side].pressed) flipperFails.push(`${label}: real touch up did not release ${side}`);
     }
     await checkTouch(500, 'left', 'touch left half');
     await checkTouch(780, 'right', 'touch right half');
@@ -210,7 +266,7 @@ async function main() {
       for (const f of flipperFails) console.log(`    FAIL ${f}`);
       failures.push(...flipperFails.map((f) => `flipper: ${f}`));
     } else {
-      console.log('  keys Z/ShiftLeft/Slash/Period/ShiftRight/NumpadDivide, mouse left/right, touch halves, contextmenu suppressed — all engage + release the correct flipper');
+      console.log('  keys Z/ShiftLeft/Slash/Period/ShiftRight/NumpadDivide, mouse left/right + real ball-hit, real touch halves, contextmenu suppressed — all engage + release the correct flipper');
     }
     // Plunger-lane drag (mouse): reload for a fresh serving state, then
     // drag down the lane (screen x ~840, y 500 -> 600 = power ~0.81).

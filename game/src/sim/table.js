@@ -86,9 +86,11 @@ export function buildTable() {
   // Lane dividers (outlane | inlane).
   add(66, 435, 100, 540);
   add(380, 435, 360, 540);
-  // Inlane guides: divider bottom -> flipper pivot.
-  add(100, 530, 150, 548);
-  add(360, 530, 310, 548);
+  // Inlane guides: divider bottom -> flipper pivot. Each guide ends
+  // exactly AT its flipper pivot, so no notch sits between the guide end
+  // and the pivot circle for a ball to wedge in.
+  add(100, 530, 153, 548);
+  add(360, 530, 307, 548);
   // Slingshot faces (also solid walls; the kick is applied on contact).
   add(96, 458, 150, 512, 'sling-left');
   add(364, 458, 310, 512, 'sling-right');
@@ -102,15 +104,18 @@ export function buildTable() {
   // (down-right), so the playfield side is the -normal side: blockSide = -1.
   oneWay.push({ ax: 408, ay: 168, bx: 440, by: 146, blockSide: -1 });
 
-  // Pop bumpers sit in the mid-field triangle, in the ball's main traffic:
-  // a shot up the middle from the flippers passes straight through them.
+  // Space Cadet pop bumpers in the mid-field triangle, in the ball's main
+  // traffic: a shot up the middle from the flippers passes straight
+  // through them. The triangle (140,280) / (230,255) / (320,280) is the
+  // cluster — no fourth bumper: the dock (230,340), the ramp mouths and
+  // the target row leave no room for one without crowding them.
   // (First placed at the very top, y=105-135, the bot never reached them in
   // 900 s — the target row and the arch kept the ball away — so they moved
   // down into the play. They are still in the upper half of the table.)
   const bumpers = [
-    { x: 140, y: 280, r: 22, name: 'Harbour Bell', cool: 0 },
-    { x: 230, y: 255, r: 22, name: 'Harbour Bell', cool: 0 },
-    { x: 320, y: 280, r: 22, name: 'Harbour Bell', cool: 0 },
+    { x: 140, y: 280, r: 22, name: 'Pop Bumper', cool: -1 },
+    { x: 230, y: 255, r: 22, name: 'Pop Bumper', cool: -1 },
+    { x: 320, y: 280, r: 22, name: 'Pop Bumper', cool: -1 },
   ];
 
   const letters = ['L', 'A', 'N', 'T', 'E', 'R', 'N'];

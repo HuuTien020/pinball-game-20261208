@@ -5,25 +5,31 @@
 // canvas, no DOM, no audio — a three.js renderer can replace the canvas one
 // later without touching this file. Pure JS, importable from Node tests.
 
-import { buildTable, pointAt, BALL_R } from './table.js';
-import { sweptCircleSegment, reflect, circleCircle, capSpeed } from './physics.js';
-import { closestOnSegment } from './vec.js';
+import { buildTable, pointAt, BALL_R } from './table.js?v=20261209e';
+import { sweptCircleSegment, reflect, circleCircle, capSpeed } from './physics.js?v=20261209e';
+import { closestOnSegment } from './vec.js?v=20261209e';
 import {
   createRules, updateRules, onTargetHit, onRamp, onFlipperShot, onBumper,
   onSling, onSkillShot, onDrain, onKickback, onTilt, registerNudge,
   onDockLock, endFestival, onCulvert,
   loadHighs, saveHighs, insertHigh, BALLS_PER_GAME,
-} from './rules.js';
+} from './rules.js?v=20261209e';
 
 export const STEP = 1 / 240; // fixed timestep
 const GRAVITY = 1900; // px/s^2, sloped-table gravity
 const MAX_SPEED = 1400; // must exceed the launch speed needed to clear the gate
-const WALL_REST = 0.35; // low bounce: a heavy ball
-const ROLL_FRICTION = 0.12; // per second, light
+// Restitution is deliberately LOW: a heavy steel ball on a wooden table
+// loses clearly more energy on every contact, so it settles instead of
+// staying lively and bouncing fast. Gravity dominates the contact
+// response — no contact adds energy (bumpers/slingshots are kickers by
+// design and keep their fixed impulses, not a restitution).
+const WALL_REST = 0.25; // walls, flippers, pivot: low bounce, heavy ball
+const ROLL_FRICTION = 0.18; // per second: the ball loses speed while rolling
 const FLIP_UP_SPEED = 13; // rad/s -> 52 deg in ~70 ms
 const FLIP_DOWN_SPEED = 9; // rad/s
 const FLIPPER_HALF = 5; // flipper half-thickness for collision
-const BUMPER_FIRE = 430; // fixed bumper impulse
+const BUMPER_FIRE = 500; // fixed pop-bumper impulse (Space Cadet style:
+// a hard kick away from the cap, not a bounce)
 const SLING_FIRE = 400; // fixed slingshot impulse
 const CHAIN_FLIP_MIN_UP = 280; // upward speed that counts as a flipper shot
 
@@ -130,18 +136,30 @@ function tiltOut(game) {
   drainBall(game, true);
 }
 
-// Is the ball resting on (or very near) a raised flipper — i.e. a live
-// catch the player is holding on purpose? Such a ball must never be
-// auto-nudged.
-function nearRaisedFlipper(game, ball) {
+// Which flipper (if any) the ball is resting on or near, raised or not.
+// Returns the flipper, or null, so the anti-stuck nudge can push toward
+// that flipper's tip.
+function flipperNear(game, ball) {
+  for (const f of game.table.flippers) {
+    const tx = f.pivot.x + Math.cos(f.angle) * f.len;
+    const ty = f.pivot.y + Math.sin(f.angle) * f.len;
+    const c = closestOnSegment(ball.x, ball.y, f.pivot.x, f.pivot.y, tx, ty);
+    if (c.d2 < 40 * 40) return f;
+  }
+  return null;
+}
+
+// Which raised flipper (if any) the ball is resting on or near — a live
+// catch the player is holding on purpose.
+function raisedFlipperNear(game, ball) {
   for (const f of game.table.flippers) {
     if (Math.abs(f.angle - f.active) > 0.15) continue;
     const tx = f.pivot.x + Math.cos(f.angle) * f.len;
     const ty = f.pivot.y + Math.sin(f.angle) * f.len;
     const c = closestOnSegment(ball.x, ball.y, f.pivot.x, f.pivot.y, tx, ty);
-    if (c.d2 < 40 * 40) return true;
+    if (c.d2 < 40 * 40) return f;
   }
-  return false;
+  return null;
 }
 
 function drainBall(game, tilted) {
@@ -308,6 +326,21 @@ function collideBallWalls(game, ball, p0x, p0y, p1x, p1y, dt) {
     vx = r.vx + svx;
     vy = r.vy + svy;
     ball.onFlipper = true;
+    // Grip: a ball resting on a RAISED (held) flipper stays put — the
+    // flipper's rubber grips it, so it cannot roll down the slope toward
+    // the pivot and into the pocket. Only when the flipper is settled at
+    // active (not swinging) and the ball is slow; a swinging flipper (a
+    // shot) is never damped, and a lowered flipper never grips (a ball
+    // on it must roll off toward the tip and drain).
+    if (f.angle === f.active && Math.abs(f.omega) < 0.001) {
+      const tx = -hit.ny;
+      const ty = hit.nx;
+      const vt = vx * tx + vy * ty;
+      if (Math.abs(vt) < 150) {
+        vx -= tx * vt * 0.9;
+        vy -= ty * vt * 0.9;
+      }
+    }
     // An intentional flipper shot extends the TIDE chain: the flipper is
     // swinging up and the ball leaves it fast and upward.
     if (!f.shotFlag && f.omega !== 0 && Math.abs(f.omega) > 6 && vy < -CHAIN_FLIP_MIN_UP) {
@@ -319,7 +352,9 @@ function collideBallWalls(game, ball, p0x, p0y, p1x, p1y, dt) {
     const sling = ref.tag === 'sling-left'
       ? { x: 0.55, y: 0.83, side: 'left' }
       : { x: -0.55, y: 0.83, side: 'right' };
-    const r = reflect(vx, vy, hit.nx, hit.ny, 0.4);
+    // Sling face: low restitution (0.3) — the fixed kick below is the
+    // slingshot's energy, not the bounce.
+    const r = reflect(vx, vy, hit.nx, hit.ny, 0.3);
     vx = r.vx + sling.x * SLING_FIRE;
     vy = r.vy + sling.y * SLING_FIRE;
     const now = game.time;
@@ -402,7 +437,11 @@ function stepBall(game, ball, dt) {
   ball.vy = res.vy;
   ball.inLane = ball.x > game.table.plunger.laneLeft && ball.y > 160;
 
-  // Bumpers: fixed impulse, never accumulating without limit.
+  // Pop bumpers: a fixed impulse away from the cap, never accumulating
+  // without limit. The kick fires on every contact; the score, sound and
+  // flash are gated by the 0.15 s cooldown so a ball resting on a cap
+  // cannot machine-gun points. Bumpers pay flat points and NEVER feed
+  // the TIDE chain (see rules.onBumper).
   for (const b of game.table.bumpers) {
     const hit = circleCircle(ball.x, ball.y, ball.r, b.x, b.y, b.r);
     if (!hit) continue;
@@ -417,6 +456,9 @@ function stepBall(game, ball, dt) {
       ball.vy += hit.ny * BUMPER_FIRE;
       if (now - (b.cool || 0) > 0.15) {
         b.cool = now;
+        // The cap flashes for 0.18 s of sim time; the renderer reads
+        // this (game.time) to light the ring and cap.
+        b.flashUntil = now + 0.18;
         onBumper(game.rules);
         game.stats.bumperHits += 1;
         game.events.push({ time: now, text: '', kind: 'bumper', x: b.x, y: b.y });
@@ -424,7 +466,8 @@ function stepBall(game, ball, dt) {
     }
   }
   // Lantern targets: circle colliders; a hit lights the lantern and feeds
-  // the chain. Restitution 0.5 so the ball bounces off the target.
+  // the chain. Restitution 0.35 so the ball drops off the target with a
+  // dull thud instead of springing away.
   for (let i = 0; i < game.table.targets.length; i++) {
     const t = game.table.targets[i];
     const hit = circleCircle(ball.x, ball.y, ball.r, t.x, t.y, t.r);
@@ -433,7 +476,7 @@ function stepBall(game, ball, dt) {
     ball.y += hit.ny * (hit.depth + 0.1);
     const vn = ball.vx * hit.nx + ball.vy * hit.ny;
     if (vn < 0) {
-      const r = reflect(ball.vx, ball.vy, hit.nx, hit.ny, 0.5);
+      const r = reflect(ball.vx, ball.vy, hit.nx, hit.ny, 0.35);
       ball.vx = r.vx;
       ball.vy = r.vy;
       const now = game.time;
@@ -473,7 +516,7 @@ function stepBall(game, ball, dt) {
       ball.y += hit.ny * (hit.depth + 0.1);
       const vn = ball.vx * hit.nx + ball.vy * hit.ny;
       if (vn < 0) {
-        const r = reflect(ball.vx, ball.vy, hit.nx, hit.ny, 0.3);
+        const r = reflect(ball.vx, ball.vy, hit.nx, hit.ny, 0.25);
         ball.vx = r.vx;
         ball.vy = r.vy;
       }
@@ -528,7 +571,7 @@ function stepBall(game, ball, dt) {
         ball.y += hit.ny * (hit.depth + 0.1);
         const vn = ball.vx * hit.nx + ball.vy * hit.ny;
         if (vn < 0) {
-          const r = reflect(ball.vx, ball.vy, hit.nx, hit.ny, 0.3);
+          const r = reflect(ball.vx, ball.vy, hit.nx, hit.ny, 0.25);
           ball.vx = r.vx;
           ball.vy = r.vy;
         }
@@ -547,11 +590,16 @@ function stepBall(game, ball, dt) {
       }
     }
   }
-  // Trail for the renderer (only while moving, only in play).
+  // Trail for the renderer (only while moving, only in play). A point is
+  // recorded at most every 4th substep (every 1/60 s), so 12 points span
+  // ~200 ms of motion: the TIDE light trail reads as a smooth, slower
+  // trail, not a fast flicker.
   const speed = Math.hypot(ball.vx, ball.vy);
   if (speed > 50 && game.state === 'playing') {
-    ball.trail.push({ x: ball.x, y: ball.y });
-    if (ball.trail.length > 16) ball.trail.shift();
+    if (game.stats.steps % 4 === 0) {
+      ball.trail.push({ x: ball.x, y: ball.y });
+      if (ball.trail.length > 12) ball.trail.shift();
+    }
   } else if (ball.trail.length > 0) {
     ball.trail.shift();
   }
@@ -581,14 +629,32 @@ function stepBall(game, ball, dt) {
     ball.trail = [];
     ball.restX = ball.x;
     ball.restY = ball.y;
-  } else if (game.state === 'playing' && ball.restTime > 3.5 && !nearRaisedFlipper(game, ball)) {
-    // Anti-stuck: a ball wedged somewhere (not a live catch on a raised
-    // flipper) gets an automatic nudge free.
-    ball.restTime = 0;
-    ball.vx += (Math.random() - 0.5) * 240;
-    ball.vy -= 280;
-    game.stats.autoNudges += 1;
-    game.events.push({ time: game.time, text: 'AUTO-NUDGE — BALL FREED', kind: 'auto' });
+  } else if (game.state === 'playing' && ball.restTime > 3.5) {
+    // Anti-stuck: a ball wedged somewhere gets an automatic nudge free.
+    // Near ANY flipper (raised or lowered) the nudge is DIRECTED toward
+    // the flipper tip / table centre, out of the pivot pocket where a
+    // ball wedges between the inlane guide and the flipper — a random
+    // nudge can push the ball back into the pocket it came from, which
+    // made the live-catch test flaky. Near a raised flipper the nudge
+    // waits longer (6 s — a genuine live catch is brief); near a lowered
+    // flipper it fires at 3.5 s. Without the wait, a held catch would be
+    // nudged away; without the nudge at all, the pocket held the ball
+    // forever.
+    const nearRaised = raisedFlipperNear(game, ball);
+    const nearAny = nearRaised || flipperNear(game, ball);
+    const threshold = nearRaised ? 6 : 3.5;
+    if (ball.restTime > threshold) {
+      ball.restTime = 0;
+      if (nearAny) {
+        ball.vx += (nearAny.side === 'left' ? 260 : -260);
+        ball.vy -= 320;
+      } else {
+        ball.vx += (Math.random() - 0.5) * 240;
+        ball.vy -= 280;
+      }
+      game.stats.autoNudges += 1;
+      game.events.push({ time: game.time, text: 'AUTO-NUDGE — BALL FREED', kind: 'auto' });
+    }
   }
   // Drain. During the Festival a drained ball is a Festival ball (ball
   // save, or simply removed) — it does not cost a ball from the count.

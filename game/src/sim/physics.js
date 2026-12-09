@@ -4,7 +4,7 @@
 // resolved on the side the ball came from (the pre-move position decides the
 // normal), never on the side it landed on. Pure JS, no DOM.
 
-import { clamp, closestOnSegment, segSegDistance } from './vec.js';
+import { clamp, closestOnSegment, segSegDistance } from './vec.js?v=20261209e';
 
 // Swept circle (centre moves p0 -> p1, radius r) against segment (a,b).
 // Returns null when the swept circle never touches the segment, otherwise
