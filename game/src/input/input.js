@@ -93,6 +93,9 @@ export function createInput(game, hooks) {
       case 'KeyM':
         if (hooks.onMute) hooks.onMute();
         break;
+      case 'KeyH':
+        if (hooks.onShakeToggle) hooks.onShakeToggle();
+        break;
       case 'Enter':
         hooks.onConfirm();
         break;

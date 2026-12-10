@@ -6,16 +6,27 @@
 // (file:// shows a white screen because Chrome blocks module loading there —
 // that is not a defect, RULES.txt defines the run path as a static server).
 
-import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js?v=20261209h';
-import { createRules } from './sim/rules.js?v=20261209h';
-import { drawFrame } from './render/renderer.js?v=20261209h';
-import { buildShot } from './render/shots.js?v=20261209h';
-import { createSynth } from './audio/synth.js?v=20261209h';
-import { createMusic } from './audio/music.js?v=20261209h';
-import { createInput } from './input/input.js?v=20261209h';
+import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js?v=20261209m';
+import { createRules } from './sim/rules.js?v=20261209m';
+import { drawFrame } from './render/renderer.js?v=20261209m';
+import { buildShot } from './render/shots.js?v=20261209m';
+import { createSynth } from './audio/synth.js?v=20261209m';
+import { createMusic } from './audio/music.js?v=20261209m';
+import { createInput } from './input/input.js?v=20261209m';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
+// Fallback: if the canvas 2D context cannot be obtained the game cannot
+// run at all — show a visible DOM notice instead of a blank page.
+if (!ctx) {
+  const notice = document.createElement('div');
+  notice.id = 'no-canvas';
+  notice.setAttribute('role', 'alert');
+  notice.textContent = 'Lantern Harbour Pinball cannot run in this browser: the canvas 2D context is unavailable. Please try a recent version of Chrome, Edge, Firefox or Safari.';
+  notice.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:#070d1f;color:#e8eef7;font:400 18px/1.5 system-ui,sans-serif;text-align:center;z-index:20;';
+  document.body.appendChild(notice);
+  throw new Error('Canvas 2D context unavailable');
+}
 const params = new URLSearchParams(location.search);
 const shotNum = parseInt(params.get('shot') || '0', 10);
 const synth = createSynth();
@@ -28,11 +39,12 @@ let pointerMode = null;
 
 // ---- attract mode (demo self-play) + music state ----
 // Attract mode starts after ATTRACT_IDLE_MS with no input while the game
-// sits on the title screen. It plays a DEMO game the player never asked
-// for: it runs on the same game object but with storage detached (so a
-// demo game-over can never write to the real high-score table) and the
-// pre-demo highs/stats snapshotted, so exiting restores the title screen
-// exactly as it was — no balls consumed, no scores kept, nothing persisted.
+// sits on the title screen or on a real game's game-over screen. It plays
+// a DEMO game the player never asked for: it runs on the same game object
+// but with storage detached (so a demo game-over can never write to the
+// real high-score table) and the pre-demo highs/stats snapshotted, so
+// exiting restores the title screen exactly as it was — no balls consumed,
+// no scores kept, nothing persisted.
 const ATTRACT_IDLE_MS = 10000;
 let attract = false;
 let lastInputAt = performance.now();
@@ -54,6 +66,17 @@ const musicStatus = document.createElement('div');
 musicStatus.id = 'music-status';
 musicStatus.style.cssText = 'position:fixed;right:12px;bottom:12px;color:#8fa3c8;font:700 12px system-ui,sans-serif;z-index:10;display:none;pointer-events:none;';
 document.body.appendChild(musicStatus);
+// Fallback: Web Audio unavailable — the game still plays, just silent.
+// A small non-blocking note (bottom-left, clear of the music status at
+// bottom-right); no alert dialog. synth.ensure() already guards every
+// audio call, so nothing here can crash the game.
+if (typeof window.AudioContext === 'undefined' && typeof window.webkitAudioContext === 'undefined') {
+  const note = document.createElement('div');
+  note.id = 'no-audio';
+  note.textContent = '♪ Sound is unavailable in this browser — the game plays silent.';
+  note.style.cssText = 'position:fixed;left:12px;bottom:12px;color:#8fa3c8;font:700 12px system-ui,sans-serif;z-index:10;pointer-events:none;';
+  document.body.appendChild(note);
+}
 function showMusicStatus() {
   if (!music.started) return;
   musicStatus.style.display = 'block';
@@ -68,7 +91,7 @@ if (shotNum >= 1 && shotNum <= 4) {
   game = createGame(window.localStorage || null);
 }
 
-const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false, build: '20261209h' };
+const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false, build: '20261209m' };
 
 // Debug/test handles: the Playwright checks read flipper state, attract
 // state and music state through these.
@@ -91,6 +114,25 @@ function pumpEvents() {
 }
 
 let lastSoundCount = 0;
+// Level-up particle burst: ~26 small gold dots flying out from (x, y)
+// and fading over ~1 s. Visual only — the renderer computes each dot's
+// position from its age, so nothing here touches physics or scoring.
+// Capped at 60 live particles; expired ones are pruned on spawn.
+function spawnBurst(x, y) {
+  game.particles = (game.particles || []).filter((p) => game.time - p.born < p.life);
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = 50 + Math.random() * 130;
+    game.particles.push({
+      x, y,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp - 30,
+      born: game.time,
+      life: 0.7 + Math.random() * 0.5,
+    });
+  }
+  if (game.particles.length > 60) game.particles.splice(0, game.particles.length - 60);
+}
 function pumpRuleSounds() {
   const evs = game.rules.events;
   for (let i = lastSoundCount; i < evs.length; i++) {
@@ -103,7 +145,13 @@ function pumpRuleSounds() {
     else if (k === 'dock') synth.lock();
     else if (k === 'festival') synth.festival();
     else if (k === 'rally') synth.rally();
+    else if (k === 'dragon') synth.dragon();
     else if (k === 'rank') synth.rank();
+    // Gold burst on the two big moments: rank-up (from the dock) and
+    // the pearl actually caught (at the pearl). A Dragon start is not a
+    // burst — the pearl's own glow already marks it.
+    if (k === 'rank') spawnBurst(230, 340);
+    else if (k === 'dragon' && evs[i].text.includes('CAUGHT')) spawnBurst(230, 288);
   }
   lastSoundCount = evs.length;
 }
@@ -171,6 +219,12 @@ const hooks = {
       paused = !paused;
       ui.paused = paused;
     }
+  },
+  onShakeToggle() {
+    // H — screen shake on/off (bumper shake + nudge shake). Turning it
+    // off clears any shake in progress at once.
+    game.shakeEnabled = !game.shakeEnabled;
+    if (!game.shakeEnabled) game.shake = 0;
   },
   onConfirm() {
     if (game.state === 'title' || game.state === 'gameOver') {
@@ -275,10 +329,12 @@ function showDemoBanner(on) {
 }
 
 function startAttract() {
-  if (attract || game.state !== 'title') return;
+  if (attract || (game.state !== 'title' && game.state !== 'gameOver')) return;
   // Snapshot everything a demo game could touch, and detach storage so a
-  // demo game-over can never persist a score. The demo scores, chains and
-  // ranks still show live on the HUD — they are just discarded on exit.
+  // demo game-over can never persist a score. Starting from game-over, the
+  // snapshot keeps the real game's high-score table — including its YOU
+  // entry — intact, and the demo scores, chains and ranks still show live
+  // on the HUD; they are just discarded on exit.
   attractSnap = {
     highs: game.highs.map((h) => ({ ...h })),
     storage: game.storage,
@@ -343,11 +399,16 @@ function exitAttract() {
 }
 
 // Music follows the game mode: Festival multiball gets the bright theme,
-// a maxed-out TIDE chain gets the driving theme, everything else the calm
-// harbour theme. Called every frame; setMode is cheap and only the change
+// an active Dragon Pearl gets the mysterious dragon theme, a maxed-out
+// TIDE chain gets the driving theme, everything else the calm harbour
+// theme. Priority: festival > dragon > tide5 > harbour (Dragon Pearl
+// never overlaps Festival by rule, but festival still wins if both were
+// ever set). Called every frame; setMode is cheap and only the change
 // matters (the theme itself switches at the next bar boundary).
 function updateMusicMode() {
-  const want = game.rules.festival ? 'festival' : (game.rules.mult >= 5 ? 'tide5' : 'harbour');
+  const want = game.rules.festival ? 'festival'
+    : (game.rules.dragon && game.rules.dragon.active ? 'dragon'
+    : (game.rules.mult >= 5 ? 'tide5' : 'harbour'));
   if (want !== musicMode) {
     musicMode = want;
     music.setMode(want);
@@ -363,11 +424,12 @@ function canvasPos(e) {
   };
 }
 function inLane(x, y) {
-  // Plunger lane on screen: table x 408..440 -> screen x ~823..857, y 170..560 -> ~232..634.
-  const sx = 402 + 408 * (620 / 600);
-  const ex = 402 + 440 * (620 / 600);
-  const sy = 56 + 170 * (620 / 600);
-  const ey = 56 + 560 * (620 / 600);
+  // Plunger lane on screen: table x 408..440 -> screen x ~857..896, y 170..560 -> ~226..640.
+  // (Renderer constants: TABLE_OX 360, TABLE_SX 560/460, TABLE_OY 46, TABLE_SY 636/600.)
+  const sx = 360 + 408 * (560 / 460);
+  const ex = 360 + 440 * (560 / 460);
+  const sy = 46 + 170 * (636 / 600);
+  const ey = 46 + 560 * (636 / 600);
   return x >= sx && x <= ex && y >= sy && y <= ey;
 }
 canvas.addEventListener('pointerdown', (e) => {
@@ -419,9 +481,10 @@ function frame(now) {
   last = now;
   ui.time += dtMs / 1000;
   if (!ui.frozen && !paused) {
-    // Attract mode: 10 s of no input on the title screen starts the demo.
-    // (Frozen ?shot= states never attract — screenshots stay deterministic.)
-    if (!attract && game.state === 'title' && now - lastInputAt >= ATTRACT_IDLE_MS) {
+    // Attract mode: 10 s of no input on the title or game-over screen
+    // starts the demo. (Frozen ?shot= states never attract — screenshots
+    // stay deterministic.)
+    if (!attract && (game.state === 'title' || game.state === 'gameOver') && now - lastInputAt >= ATTRACT_IDLE_MS) {
       startAttract();
     }
     if (attract) {

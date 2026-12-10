@@ -5,15 +5,15 @@
 // canvas, no DOM, no audio — a three.js renderer can replace the canvas one
 // later without touching this file. Pure JS, importable from Node tests.
 
-import { buildTable, pointAt, BALL_R } from './table.js?v=20261209h';
-import { sweptCircleSegment, reflect, circleCircle, capSpeed } from './physics.js?v=20261209h';
-import { closestOnSegment } from './vec.js?v=20261209h';
+import { buildTable, pointAt, BALL_R } from './table.js?v=20261209m';
+import { sweptCircleSegment, reflect, circleCircle, capSpeed } from './physics.js?v=20261209m';
+import { closestOnSegment } from './vec.js?v=20261209m';
 import {
   createRules, updateRules, onTargetHit, onRamp, onFlipperShot, onBumper,
   onSling, onSkillShot, onDrain, onKickback, onTilt, registerNudge,
-  onDockLock, endFestival, onCulvert,
+  onDockLock, endFestival, onCulvert, onRollover, onSpinner,
   loadHighs, saveHighs, insertHigh, BALLS_PER_GAME,
-} from './rules.js?v=20261209h';
+} from './rules.js?v=20261209m';
 
 export const STEP = 1 / 240; // fixed timestep
 const GRAVITY = 1900; // px/s^2, sloped-table gravity
@@ -50,7 +50,9 @@ export function createGame(storage) {
     plungerPower: 0,
     plungerDir: 1,
     shake: 0,
+    shakeEnabled: true, // H toggles the screen shake (bumper + nudge)
     tiltFlash: 0,
+    particles: [], // gold light bursts (rank-up, pearl catch) — visual only
     highs: loadHighs(storage || null),
     highRank: -1,
     finalScore: 0,
@@ -59,7 +61,16 @@ export function createGame(storage) {
       drains: 0, rampHits: 0, targetHits: 0, bumperHits: 0, slingHits: 0,
       flipperShots: 0, autoNudges: 0, tilts: 0, steps: 0, simSeconds: 0,
       maxChain: 0, locks: 0, festivals: 0, culvertHits: 0,
-      rankUps: 0, maxRank: 0,
+      rankUps: 0, maxRank: 0, rolloverHits: 0, rolloverBonuses: 0, spinnerHits: 0,
+      // Dragon Pearl (fix round 2026-12-10): how often the mode is
+      // triggered, caught, timed out, or cancelled by a Festival — plus
+      // which ramp was hit while it ran. The trigger and the catch both
+      // happen inside onRamp, so they are counted at the ramp-entry site
+      // below; the timeout / Festival-cancel happen in updateRules, so
+      // they are counted in stepGame.
+      dragonTriggers: 0, dragonCatches: 0, dragonTimeouts: 0,
+      dragonFestivalCancels: 0, dragonDrainEnds: 0,
+      dragonPartialCatches: 0, dragonPierHits: 0, dragonLightHits: 0,
     },
     events: [], // drained copy of rules.events for the renderer/sounds
   };
@@ -69,6 +80,7 @@ export function createGame(storage) {
 export function startGame(game) {
   game.rules = createRules();
   game.balls = [];
+  game.particles = [];
   game.highRank = -1;
   game.finalScore = 0;
   game.state = 'serving';
@@ -137,7 +149,7 @@ export function nudge(game, dx) {
     ball.vx += dx * 300;
     ball.vy -= 100;
   }
-  game.shake = 8;
+  if (game.shakeEnabled) game.shake = 8;
   const res = registerNudge(game.rules);
   if (res === 'tilt') {
     tiltOut(game);
@@ -183,9 +195,33 @@ function raisedFlipperNear(game, ball) {
   return null;
 }
 
+// Which flipper (if any) the ball is resting ON — not merely near. The
+// ball sits on the flipper's top surface: the closest point on the
+// flipper segment is strictly inside the segment (away from the pivot,
+// where the inlane pocket wedges the ball) and within ~20 px of the
+// flipper's centre line (a resting ball is ~BALL_R above the surface).
+// Used by the anti-stuck nudge: a ball ON a flipper the player is
+// holding is a deliberate live catch, never a stuck ball. A ball wedged
+// in the pivot pocket beside a held flipper is NOT on it (its closest
+// point is the pivot itself, t = 0), so it is still freed by the
+// delayed nudge.
+function ballOnFlipper(game, ball) {
+  for (const f of game.table.flippers) {
+    const tx = f.pivot.x + Math.cos(f.angle) * f.len;
+    const ty = f.pivot.y + Math.sin(f.angle) * f.len;
+    const c = closestOnSegment(ball.x, ball.y, f.pivot.x, f.pivot.y, tx, ty);
+    if (c.t > 0.1 && c.t < 0.99 && c.d2 < 20 * 20) return f;
+  }
+  return null;
+}
+
 function drainBall(game, tilted) {
   game.balls = [];
   game.stats.drains += 1;
+  // Dragon Pearl: a drain ends the mode (onDrain clears it) — count it
+  // so triggers = catches + timeouts + festival-cancels + drain-ends
+  // (+ any mode still active when the run ends).
+  if (game.rules.dragon.active) game.stats.dragonDrainEnds += 1;
   onDrain(game.rules);
   if (game.rules.ballsLeft > 0) {
     game.state = 'ballEnd';
@@ -207,6 +243,9 @@ function drainBall(game, tilted) {
 function lockBall(game, ball) {
   game.balls = game.balls.filter((b) => b !== ball);
   game.stats.locks += 1;
+  // Dock flash (visual only, like the culvert flash): the renderer draws
+  // an expanding ring + glow at the basin for 0.6 s after a lock.
+  game.table._dockFlash = { at: game.time };
   const res = onDockLock(game.rules);
   if (res === 'festival') {
     game.stats.festivals += 1;
@@ -352,14 +391,17 @@ function collideBallWalls(game, ball, p0x, p0y, p1x, p1y, dt) {
     // the pivot and into the pocket. Only when the flipper is settled at
     // active (not swinging) and the ball is slow; a swinging flipper (a
     // shot) is never damped, and a lowered flipper never grips (a ball
-    // on it must roll off toward the tip and drain).
+    // on it must roll off toward the tip and drain). The grip removes
+    // ALL of the tangential velocity (not 90%): with 90% the residual
+    // creep from gravity still slid the ball ~30 px down the flipper in
+    // 5 s, which broke a held live catch — a catch must stay put.
     if (f.angle === f.active && Math.abs(f.omega) < 0.001) {
       const tx = -hit.ny;
       const ty = hit.nx;
       const vt = vx * tx + vy * ty;
       if (Math.abs(vt) < 150) {
-        vx -= tx * vt * 0.9;
-        vy -= ty * vt * 0.9;
+        vx -= tx * vt;
+        vy -= ty * vt;
       }
     }
     // An intentional flipper shot extends the TIDE chain: the flipper is
@@ -471,8 +513,27 @@ function stepBall(game, ball, dt) {
     }
     return;
   }
+  // Live catch hold: a slow ball resting on a flipper the player is
+  // HOLDING stays put. The flipper collision's grip only fires on
+  // contact frames, and a ball resting exactly on the surface can creep
+  // between contacts (gravity re-accelerates it every substep), sliding
+  // ~30 px down the flipper in 5 s. This hold skips gravity and zeroes
+  // the velocity while the ball is on a held, settled flipper, so a
+  // catch never slides off on its own. It only applies when the flipper
+  // is settled at active (not swinging — a shot is never held) and the
+  // ball is slow; on release the flipper lowers, the hold stops, and
+  // the ball rolls off normally.
+  const heldFlip = ballOnFlipper(game, ball);
+  const isHeldCatch = heldFlip && heldFlip.pressed
+    && heldFlip.angle === heldFlip.active
+    && Math.abs(heldFlip.omega) < 0.001
+    && Math.hypot(ball.vx, ball.vy) < 150;
+  if (isHeldCatch) {
+    ball.vx = 0;
+    ball.vy = 0;
+  }
   // Gravity + light rolling friction, then a capped free flight.
-  ball.vy += GRAVITY * dt;
+  if (!isHeldCatch) ball.vy += GRAVITY * dt;
   const fr = Math.exp(-ROLL_FRICTION * dt);
   ball.vx *= fr;
   ball.vy *= fr;
@@ -502,6 +563,9 @@ function stepBall(game, ball, dt) {
     ball.y += hit.ny * (hit.depth + 0.1);
     const vn = ball.vx * hit.nx + ball.vy * hit.ny;
     if (vn < 0) {
+      // Speed BEFORE the kick: the kick alone is 500, so the post-kick
+      // speed would pass any threshold on every hit.
+      const speedBefore = Math.hypot(ball.vx, ball.vy);
       const now = game.time;
       ball.vx -= hit.nx * vn;
       ball.vy -= hit.ny * vn;
@@ -514,6 +578,12 @@ function stepBall(game, ball, dt) {
         b.flashUntil = now + 0.18;
         onBumper(game.rules);
         game.stats.bumperHits += 1;
+        // Light screen shake on a HARD bumper hit: the ball must be fast
+        // (700+ px/s — half the speed cap). Small (4 vs the nudge's 8)
+        // so the HUD stays readable; H turns it off (game.shakeEnabled).
+        if (game.shakeEnabled && speedBefore > 700) {
+          game.shake = Math.max(game.shake, 4);
+        }
         game.events.push({ time: now, text: '', kind: 'bumper', x: b.x, y: b.y });
       }
     }
@@ -540,22 +610,72 @@ function stepBall(game, ball, dt) {
         game.events.push({ time: now, text: '', kind: 'target', x: t.x, y: t.y });
       }
     }
+    // Resting-ball fix (2026-12-10): a ball balanced exactly on a target
+    // rests there — the contact normal is vertical, so gravity is fully
+    // supported and the ball re-triggers the target every 0.25 s (~13 hits
+    // / ~200,000 in the ~3.5 s before the auto-nudge clears it). A slow
+    // ball sitting on the crown of a target is pushed sideways off it.
+    // The push only fires for a near-vertical contact from above
+    // (hit.ny < -0.9) at low speed (< 120 px/s), so a normal hit — the
+    // ball arrives at hundreds of px/s — keeps its exact bounce, and
+    // scoring, target positions/sizes and the auto-nudge are untouched.
+    // The direction is deterministic: TOWARD the table centre (the
+    // centre target T pushes right). Pushing away from the centre was
+    // tried first and is WRONG for L: it rolls the ball into the pocket
+    // between L's left flank and the deflector rail's free end (62,203),
+    // where it wedges at (70.7,197.7) and farms L there instead. The
+    // push SETS vx instead of adding to it, so it cannot accumulate over
+    // the substeps the ball stays in contact: once |vx| >= 60 the ball
+    // is already sliding off, and a ball already moving sideways that
+    // fast rolls off on its own.
+    if (hit.ny < -0.9 && Math.hypot(ball.vx, ball.vy) < 120 && Math.abs(ball.vx) < 60) {
+      ball.vx = (t.x > 230 ? -1 : 1) * 80;
+    }
   }
   // Ramp mouths: capture only when the ball is moving into the mouth with
   // speed; otherwise the rim is a solid circle the ball bounces off.
+  // Dragon Pearl guide (fix round 2026-12-10): while the mode runs and
+  // the Lighthouse ramp is still needed, its mouth captures more
+  // generously (r +8, entry speed 120 -> 80). The permanent widening
+  // was tried and reverted (it starved target L); this one is scoped to
+  // the ~20 s the mode runs, so the base table is untouched, and it only
+  // helps the ramp the mode is waiting on. The Pier mouth is unchanged.
   for (const ramp of game.table.ramps) {
     const m = ramp.mouth;
     const dx = ball.x - m.x;
     const dy = ball.y - m.y;
     const d = Math.hypot(dx, dy);
-    if (d > m.r + ball.r) continue;
+    const dragonGuide = game.rules.dragon.active
+      && !game.rules.dragon.lightHit
+      && ramp.name === 'Lighthouse Ramp';
+    const captureR = m.r + (dragonGuide ? 8 : 0);
+    if (d > captureR + ball.r) continue;
     const into = ball.vx * m.dir.x + ball.vy * m.dir.y;
     const speed = Math.hypot(ball.vx, ball.vy);
-    if (into > 120 && speed > 150) {
+    if (into > (dragonGuide ? 80 : 120) && speed > 150) {
       ball.onRamp = { ramp, t: 0 };
       ball.serveSpread = false; // the ramp ride already randomises the exit
+      // Dragon Pearl counters: the trigger (Rally completes -> mode
+      // starts) and the catch (both ramps marked) both happen inside
+      // onRamp, so watch the mode's active flag across the call. A ramp
+      // entered while the mode already runs counts toward the per-ramp
+      // dragon hits (the trigger ramp itself does not — the mode starts
+      // after it).
+      const dragonWasActive = game.rules.dragon.active;
       onRamp(game.rules, ramp.name);
       game.stats.rampHits += 1;
+      if (dragonWasActive) {
+        if (ramp.name === 'Pier Ramp') game.stats.dragonPierHits += 1;
+        else if (ramp.name === 'Lighthouse Ramp') game.stats.dragonLightHits += 1;
+      }
+      if (!dragonWasActive && game.rules.dragon.active) game.stats.dragonTriggers += 1;
+      else if (dragonWasActive && !game.rules.dragon.active) {
+        // The mode ended inside onRamp: a catch. rules.dragon.lastCatch
+        // says whether it was the full pair ('full') or the partial
+        // two-any-ramps pearl ('partial').
+        if (game.rules.dragon.lastCatch === 'partial') game.stats.dragonPartialCatches += 1;
+        else game.stats.dragonCatches += 1;
+      }
       game.events.push({ time: game.time, text: '', kind: 'ramp', name: ramp.name });
       ball.x = m.x;
       ball.y = m.y;
@@ -633,6 +753,46 @@ function stepBall(game, ball, dt) {
       }
     }
   }
+  // ROLLOVERS (phase C step 4): sensors the ball passes through — no
+  // collision, no chain feed. A lit rollover stays lit until the set
+  // completes (bonus + reset) or the ball drains. The 0.25 s cooldown
+  // (same as targets) stops one slow pass re-lighting the same rollover
+  // right after a reset while the ball is still inside it.
+  for (let i = 0; i < game.table.rollovers.length; i++) {
+    const ro = game.table.rollovers[i];
+    const dx = ball.x - ro.x;
+    const dy = ball.y - ro.y;
+    const rr = ball.r + ro.r;
+    if (dx * dx + dy * dy > rr * rr) continue;
+    const now = game.time;
+    if (now - (ro.cool || 0) <= 0.25) continue;
+    ro.cool = now;
+    if (game.rules.rollovers[i]) continue;
+    const res = onRollover(game.rules, i);
+    game.stats.rolloverHits += 1;
+    if (res.allLit) game.stats.rolloverBonuses += 1;
+  }
+  // SPINNER (phase C step 4): a sensor in the left inlane. Passing spins
+  // the bar (angular velocity from the ball's speed, capped so it never
+  // whirs absurdly) and pays 1,000 flat. It never touches the ball's
+  // velocity — the exit direction is the entry direction plus
+  // gravity/friction only.
+  {
+    const sp = game.table.spinner;
+    const dx = ball.x - sp.x;
+    const dy = ball.y - sp.y;
+    const rr = ball.r + sp.r;
+    if (dx * dx + dy * dy < rr * rr) {
+      const now = game.time;
+      if (now - (sp.cool || 0) > 0.3) {
+        sp.cool = now;
+        const speed = Math.hypot(ball.vx, ball.vy);
+        sp.spin = Math.min(24, 4 + speed * 0.02);
+        onSpinner(game.rules);
+        game.stats.spinnerHits += 1;
+      }
+    }
+  }
   // Kickback outlanes: a ball rolling down a lit outlane is fired back up.
   if (game.rules.kickbackArmed && !game.rules.tilted) {
     for (const kb of game.table.kickbacks) {
@@ -692,23 +852,33 @@ function stepBall(game, ball, dt) {
     // nudge can push the ball back into the pocket it came from, which
     // made the live-catch test flaky. Near a raised flipper the nudge
     // waits longer (6 s — a genuine live catch is brief); near a lowered
-    // flipper it fires at 3.5 s. Without the wait, a held catch would be
-    // nudged away; without the nudge at all, the pocket held the ball
-    // forever.
-    const nearRaised = raisedFlipperNear(game, ball);
-    const nearAny = nearRaised || flipperNear(game, ball);
-    const threshold = nearRaised ? 6 : 3.5;
-    if (ball.restTime > threshold) {
+    // flipper it fires at 3.5 s.
+    // Live catch: a ball resting ON a flipper the player is HOLDING is a
+    // deliberate catch, not a stuck ball — never nudge it while the key
+    // is held, however long the hold lasts. The rest clock is reset while
+    // held, so on release the ball gets the normal 3.5 s to roll off
+    // before the anti-stuck nudge can fire. Only "on" the flipper counts:
+    // a ball wedged in the pivot pocket beside a held flipper is not on
+    // it, so it is still freed by the delayed 6 s nudge.
+    const onHeld = ballOnFlipper(game, ball);
+    if (onHeld && onHeld.pressed) {
       ball.restTime = 0;
-      if (nearAny) {
-        ball.vx += (nearAny.side === 'left' ? 260 : -260);
-        ball.vy -= 320;
-      } else {
-        ball.vx += (Math.random() - 0.5) * 240;
-        ball.vy -= 280;
+    } else {
+      const nearRaised = raisedFlipperNear(game, ball);
+      const nearAny = nearRaised || flipperNear(game, ball);
+      const threshold = nearRaised ? 6 : 3.5;
+      if (ball.restTime > threshold) {
+        ball.restTime = 0;
+        if (nearAny) {
+          ball.vx += (nearAny.side === 'left' ? 260 : -260);
+          ball.vy -= 320;
+        } else {
+          ball.vx += (Math.random() - 0.5) * 240;
+          ball.vy -= 280;
+        }
+        game.stats.autoNudges += 1;
+        game.events.push({ time: game.time, text: 'AUTO-NUDGE — BALL FREED', kind: 'auto' });
       }
-      game.stats.autoNudges += 1;
-      game.events.push({ time: game.time, text: 'AUTO-NUDGE — BALL FREED', kind: 'auto' });
     }
   }
   // Drain. During the Festival a drained ball is a Festival ball (ball
@@ -725,8 +895,25 @@ export function stepGame(game, input, dt = STEP) {
   game.stats.steps += 1;
   game.stats.simSeconds += dt;
   if (game.shake > 0) game.shake = Math.max(0, game.shake - dt * 30);
+  // Spinner: the bar keeps rotating from its last pass, decaying to a
+  // stop. Runs for every state (not just 'playing') so a spin does not
+  // freeze mid-turn while the next ball is served.
+  const sp = game.table.spinner;
+  if (sp && sp.spin !== 0) {
+    sp.angle += sp.spin * dt;
+    sp.spin *= Math.exp(-1.5 * dt);
+    if (Math.abs(sp.spin) < 0.05) sp.spin = 0;
+  }
   if (game.tiltFlash > 0) game.tiltFlash = Math.max(0, game.tiltFlash - dt);
+  // Dragon Pearl counters: a timeout or a Festival-cancel both end the
+  // mode inside updateRules. A Festival running means the Festival took
+  // over; otherwise the countdown ran out.
+  const dragonWasActive = game.rules.dragon.active;
   updateRules(game.rules, dt);
+  if (dragonWasActive && !game.rules.dragon.active) {
+    if (game.rules.festival) game.stats.dragonFestivalCancels += 1;
+    else game.stats.dragonTimeouts += 1;
+  }
   game.stats.maxChain = Math.max(game.stats.maxChain, game.rules.chain);
   if (game.rules.rank > game.stats.maxRank) {
     game.stats.rankUps += game.rules.rank - game.stats.maxRank;

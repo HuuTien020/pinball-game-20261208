@@ -70,21 +70,32 @@ function serve() {
 
 const SHOTS = [
   { n: 1, name: '1-cover.jpg', label: 'TIDE x3, dock open, 1 ball locked' },
-  { n: 2, name: '2-action.jpg', label: 'culvert wormhole, ball out the other side' },
+  // Shot 2 — DRAGON PEARL, FULL TABLE (Tien, 2026-12-10): the 1.4x
+  // close-up framing is dropped — shot 2 is framed 1280x720 exactly
+  // like shots 1, 3 and 4 (full table + side panels), so the contact
+  // sheet reads as one consistent set. The mode must still read in the
+  // full frame: top-bar "DRAGON PEARL 14s" pill, both dragons glowing,
+  // pearl (now r 17, white ring + pulsing gold arc) between the ramp
+  // mouths, single-line gold DRAGON PEARL pill in the lower-middle band
+  // (30 px tall, clear of both culvert mouths),
+  // dot-matrix "SHOOT LIGHTHOUSE — 14s". The staging in
+  // shots.js is unchanged (ball live-caught on the raised right
+  // flipper, trail clear of the pearl and the CULVERT label).
+  { n: 2, name: '2-action.jpg', label: 'Dragon Pearl, full table — both dragons glowing, pearl + countdown' },
   { n: 3, name: '3-skillshot.jpg', label: 'Lantern Festival multiball, 3 balls, x2' },
-  { n: 4, name: '4-end.jpg', label: 'game over, rank Pilot + high scores' },
-  // Shot 5 — steel-ball close-up: the same frozen ?shot=2 state (ball just
-  // out of the culvert, with its trail), but the canvas is CSS-zoomed 4x
-  // around the ball so the steel rendering fills the frame. main.js only
-  // routes ?shot=1..4, so there is no ?shot=5 frozen state; the zoom is
-  // done here instead. The context renders at deviceScaleFactor 2 and the
-  // screenshot is taken at CSS scale, so the zoomed ball is rendered from
-  // a 2x backing store, not a 1x upscale.
+  { n: 4, name: '4-end.jpg', label: 'game over, rank Harbour Master + high scores' },
+  // Shot 5 — steel-ball close-up: the same frozen ?shot=2 state (the
+  // Dragon ball caught on the right flipper, with its trail), but the
+  // canvas is CSS-zoomed 4x around the ball so the steel rendering fills
+  // the frame. main.js only routes ?shot=1..4, so there is no ?shot=5
+  // frozen state; the zoom is done here instead. The context renders at
+  // deviceScaleFactor 2 and the screenshot is taken at CSS scale, so the
+  // zoomed ball is rendered from a 2x backing store, not a 1x upscale.
   // NOTE: the close-up is NOT a submission screenshot — the dossier caps
   // screenshots/ at 4 files, so a 5th file there breaks buildDossier.
   // It is written to the repo root instead (for Tien to inspect the steel
   // ball), and screenshots/ keeps exactly the 4 standard shots.
-  { n: 2, name: 'steel-ball-closeup.jpg', dir: 'root', label: 'steel ball close-up, 4x zoom on the culvert ball', zoom: 4 },
+  { n: 2, name: 'steel-ball-closeup.jpg', dir: 'root', label: 'steel ball close-up, 4x zoom on the Dragon ball', zoom: 4 },
 ];
 
 async function main() {
@@ -286,15 +297,15 @@ async function main() {
       console.log('  keys Z/ShiftLeft/Slash/Period/ShiftRight/NumpadDivide, mouse left/right + real ball-hit, real touch halves, contextmenu suppressed — all engage + release the correct flipper');
     }
     // Plunger-lane drag (mouse): reload for a fresh serving state, then
-    // drag down the lane (screen x ~840, y 500 -> 600 = power ~0.81).
+    // drag down the lane (screen x ~876, y 500 -> 600 = power ~0.81).
     await page.goto(`http://localhost:${PORT}/index.html`, { waitUntil: 'load' });
     await page.waitForTimeout(800);
     await page.keyboard.press('Space'); // start -> serving
     await page.waitForTimeout(300);
     const servingBefore = await page.evaluate(() => window.__game.state);
-    await page.mouse.move(840, 500);
+    await page.mouse.move(876, 500);
     await page.mouse.down();
-    await page.mouse.move(840, 600, { steps: 10 });
+    await page.mouse.move(876, 600, { steps: 10 });
     await page.mouse.up();
     await page.waitForTimeout(300);
     const dragLaunched = await page.evaluate(() => window.__game.state === 'playing');
@@ -347,22 +358,33 @@ async function main() {
       await p.waitForTimeout(300);
       const out = shot.dir === 'root' ? path.join(root, shot.name) : path.join(shotsDir, shot.name);
       if (shot.zoom) {
-        // Close-up: CSS-zoom the canvas around the ball's screen position
-        // (table coords -> screen: TABLE_OX 402.33 + x*620/600, 56 + y*620/600).
-        // The canvas fills the viewport 1:1, so transform-origin in px is
-        // the screen position. Frozen mode does not redraw, and the zoom
-        // is compositor-level, so the frozen frame zooms as-is.
-        const ball = await p.evaluate(() => {
-          const b = window.__game.balls[0];
-          return { sx: (1280 - 460 * 620 / 600) / 2 + b.x * 620 / 600, sy: 56 + b.y * 620 / 600 };
-        });
+        // Close-up: CSS-zoom the canvas around a screen position.
+        // By default the ball's screen position (table coords -> screen:
+        // TABLE_OX 360 + x*560/460, 46 + y*636/600). A shot may give
+        // an explicit zoomAt {x, y} screen point instead (shot 2 centres
+        // on the Dragon Pearl scene, not the ball). The canvas fills the
+        // viewport 1:1, so transform-origin in px is the screen position.
+        // Frozen mode does not redraw, and the zoom is compositor-level,
+        // so the frozen frame zooms as-is.
+        let sx, sy;
+        if (shot.zoomAt) {
+          sx = shot.zoomAt.x;
+          sy = shot.zoomAt.y;
+        } else {
+          const ball = await p.evaluate(() => {
+            const b = window.__game.balls[0];
+            return { sx: 360 + b.x * (560 / 460), sy: 46 + b.y * (636 / 600) };
+          });
+          sx = ball.sx;
+          sy = ball.sy;
+        }
         await p.evaluate(({ sx, sy, z }) => {
           const c = document.getElementById('game');
           c.style.transformOrigin = `${sx}px ${sy}px`;
           c.style.transform = `scale(${z})`;
-        }, { sx: ball.sx, sy: ball.sy, z: shot.zoom });
+        }, { sx, sy, z: shot.zoom });
         await p.waitForTimeout(300);
-        console.log(`  close-up zoom: ball screen (${Math.round(ball.sx)}, ${Math.round(ball.sy)}) scale ${shot.zoom}x`);
+        console.log(`  close-up zoom: centre (${Math.round(sx)}, ${Math.round(sy)}) scale ${shot.zoom}x`);
       }
       await p.screenshot({ path: out, type: 'jpeg', quality: 85, scale: shot.zoom ? 'css' : 'device' });
       const { size } = await import('node:fs').then((fs) => fs.promises.stat(out));

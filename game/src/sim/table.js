@@ -92,7 +92,38 @@ export function buildTable() {
   // fraction of them rightward onto L (86,215). Both ends are free, so
   // no pocket. Kept narrow on purpose: a wider rail kept the ball in
   // the upper playfield too long (avg ball 24.2 s vs 18.4 s baseline).
+  // REVERTED 2026-12-10: the Phase D step-3 triangles (L apex (134,172))
+  // starved L (3/1/4 per 900 s) and the one L-fix geometry attempt
+  // (L (125,168), A (110,215)) measured L 2/4/7, total 240/256/258 -
+  // no better than the triangles, worse locks (7/11/12 vs 12/9/11).
+  // Triangles dropped; the single row below is restored, so the rail
+  // feeds L at (86,215) again, as designed.
   add(54, 197, 62, 203);
+  // Apex-L guide rail — TRIED AND NOT KEPT (Phase D step 3, 2026-12-10).
+  // L moved to the apex (134,172) and the bot measured L = 3 hits/900 s
+  // (was 74): the apex sits in a dead zone — no ball flow passes within
+  // 30 px of it. The only live flow nearby is the left-column fall at
+  // x60-80, y185-230 (below the apex; it feeds A via the old rail).
+  // Three rail placements were A/B-tested on the seeded 900 s
+  // reachability run (bot seed 12345 / serve seed 777) and ALL measured
+  // ZERO effect (run outputs identical except wall time):
+  //   trial 1 (96,148)-(128,166): drafted but never added (comment-only
+  //     error); a probe showed its band is a dead zone anyway.
+  //   trial 2 (74,152)-(120,168): added; A/B identical. Its start sits
+  //     ~2 px from the Pier ramp path (riding balls pass within 2.3 px
+  //     of it but never collide — onRamp skips wall checks); free balls
+  //     pass just left of it (the flow's right edge is x~73).
+  //   trial 3 (55,150)-(120,175): added; A/B identical. It starts in
+  //     the flow but CROSSES the Pier ramp path at ~(70,157) — it would
+  //     cut through the dragon's body — and still changed nothing.
+  // Physics why: with wall restitution 0.25 a rail bounce can never
+  // send a falling ball upward, and gravity drops it ~170 px over the
+  // 76 px flight from the old rail to the apex; only a slide-rail
+  // ending within ~25 px of L could feed it, and every route from the
+  // live flow to there crosses the Pier ramp path. Feeding L needs a
+  // geometry decision (move the apex / add a left serve feed), not a
+  // rail — left for Tien, NOT done here. The old rail above is KEPT:
+  // removing it drops A 16->7, locks 12->7, festivals 3->0.
   // Lane dividers (outlane | inlane).
   add(66, 435, 100, 540);
   add(380, 435, 360, 540);
@@ -132,6 +163,21 @@ export function buildTable() {
     { x: 320, y: 280, r: 22, name: 'Pop Bumper', cool: -1 },
   ];
 
+  // LANTERN targets: single row (REVERTED 2026-12-10 - see below).
+  // Phase D step 3 put them as two apex-up triangles (L apex (134,172)),
+  // but L starved there (3/1/4 hits per 900 s across serve seeds
+  // 777/1234/42, vs 74 in the row) and the one geometry fix attempt
+  // (L (125,168), A (110,215) - L as far left toward the flow as a valid
+  // apex allows, A pushed off the Pier dragon body) measured L 2/4/7
+  // and total target hits 240/256/258 - no better than the triangles
+  // (242/227/251) and worse locks/festivals on seed 777 (7/0 vs 12/3).
+  // The probe (/tmp/probe-flow2.mjs) showed why: the upper-left is dead
+  // almost everywhere (1-4 passes per cell at y140-200); the only dense
+  // flow is the Pier-exit rebound corridor x170-200, already occupied
+  // by the row's N, and the thin left-column fall sits on the deflector
+  // rail + the dragon body. No apex-up triangle can feed L, so the
+  // triangles are dropped and the row is restored. Do NOT re-triangulate
+  // without new flow evidence.
   const letters = ['L', 'A', 'N', 'T', 'E', 'R', 'N'];
   // Spacing 48: the gap between adjacent targets (48 - 2*13 = 22 px) is
   // wider than the ball (20 px), so the ball can never wedge between two
@@ -169,6 +215,15 @@ export function buildTable() {
     },
     {
       name: 'Lighthouse Ramp',
+      // Mouth stays r 24. Widening was TRIED and REVERTED (Phase C step 1,
+      // 2026-12-10): r 26 gave Lighthouse 11 but target L fell 47 -> 19;
+      // r 28 gave Lighthouse 8 and L fell to 6 (same test, same seeds).
+      // The wider mouth captures balls that would otherwise bounce off
+      // the rim and scatter leftward down the orbit to L, starving it.
+      // Lighthouse stays the least-reached feature (3 hits/900 s vs Pier
+      // 17) but is reachable — all 3 baseline entries came from flipper
+      // shots, so a deliberate player aiming the right flipper can hit
+      // it, which is what Dragon Pearl needs. The Pier mouth stays at 24.
       mouth: { x: 342, y: 330, r: 24, dir: { x: 0.42, y: -0.9 } },
       path: lightPath,
       exit: { x: 262, y: 165, dir: { x: -0.55, y: 0.83 } },
@@ -245,6 +300,36 @@ export function buildTable() {
       { x: 110, y: 395, r: 16, side: 'left' },
       { x: 300, y: 430, r: 16, side: 'right' },
     ],
+    // ROLLOVERS (phase C step 4): three lane sensors in the band just
+    // above the target row (y ~186-188), where the bot actually passes
+    // (0.26-0.48 passes/ball each — measured with a 900 s bot probe).
+    // The arch top itself is dead space (the ball never gets above y~114
+    // in 900 s: the serve bounces off the arch's right end and is kicked
+    // over the gate), and the left upper channel is cold (0.04-0.06
+    // passes/ball), so no rollover goes there. Each lights when the ball
+    // passes through (sensor, no collision); all three lit pays the
+    // rollover bonus and resets. They never feed the TIDE chain.
+    // Positions are clear of the ramp bodies/tails (Pier tail circles at
+    // (203,172) r11 / (208,180) r8 and fin (214,190); Lighthouse tail at
+    // (257,172) r11 / (252,180) r8 and fin (246,190)), the target row
+    // (tops y=202) and the bumpers.
+    rollovers: [
+      { x: 186, y: 188, r: 9, cool: -1 },
+      { x: 275, y: 186, r: 9, cool: -1 },
+      { x: 350, y: 186, r: 9, cool: -1 },
+    ],
+    // SPINNER (phase C step 4): a rotating bar at the TOP of the left
+    // inlane (100,445), where the ball enters the lane off the orbit
+    // guide — 61 passes/900 s of bot play (0.79/ball), the busiest lane
+    // spot, and in open playfield: clear of the sling corner (100,463),
+    // the divider and the orbit guide. (The first placement, (108,495)
+    // mid-inlane, triggered fine but sat INSIDE the slingshot triangle
+    // in table space, so the opaque sling fill painted over the bar.)
+    // Sensor only: it never deflects the ball. Passing spins the bar
+    // (angular velocity from the ball's speed) and pays 1,000 flat.
+    // The bar (30 px long, fix round 2026-12-10) fits the lane entry
+    // with room at every angle.
+    spinner: { x: 100, y: 445, r: 13, angle: 0, spin: 0, cool: -1 },
     plunger: { x: 424, restY: 550, topY: 150, laneLeft: 408, laneRight: 440 },
     kickbacks: [
       { side: 'left', x0: 25, x1: 85, y0: 480, y1: 560, kick: { x: 0.25, y: -0.97 } },

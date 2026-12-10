@@ -56,16 +56,37 @@ check('pop bumper pays flat 1,000 and NEVER feeds the TIDE chain', () => {
   const chainBefore = game.rules.chain;
   const multBefore = game.rules.mult;
   ball.x = b.x; ball.y = b.y - b.r - 11; ball.vx = 0; ball.vy = 60; ball.trail = [];
-  for (let i = 0; i < Math.floor(0.5 / STEP); i++) stepGame(game, {}, STEP);
+  // Read the chain/mult the moment the FIRST bumper hit lands: the
+  // bumper's own hit must not feed the chain. (Phase D step 3: a rebound
+  // can later carry the ball into a target — that target hit legitimately
+  // feeds the chain, and with the triangles the left bumper's second
+  // rebound reaches N (174,215) — so the chain must be read at the first
+  // hit, not at the end of the window. Before the triangles, A (134,215)
+  // sat directly above this bumper and capped the rebound, so the
+  // end-of-window read happened to be equivalent.)
+  let checkedFirstHit = false;
+  let scoreAfterFirstHit = null;
+  for (let i = 0; i < Math.floor(0.5 / STEP); i++) {
+    stepGame(game, {}, STEP);
+    if (!checkedFirstHit && game.stats.bumperHits >= 1) {
+      checkedFirstHit = true;
+      scoreAfterFirstHit = game.rules.score;
+      assert.strictEqual(game.rules.chain, chainBefore, `bumper fed the chain (${chainBefore} -> ${game.rules.chain}) — forbidden`);
+      assert.strictEqual(game.rules.mult, multBefore, `bumper changed the multiplier (x${multBefore} -> x${game.rules.mult}) — forbidden`);
+      assert.strictEqual(scoreAfterFirstHit - scoreBefore, 1000, `first bumper hit paid ${scoreAfterFirstHit - scoreBefore}, not the flat 1,000`);
+    }
+  }
   const gained = game.rules.score - scoreBefore;
-  console.log(`    score +${gained} (each hit pays the flat 1,000), chain ${chainBefore} -> ${game.rules.chain}, mult x${multBefore} -> x${game.rules.mult}`);
+  console.log(`    score +${gained} (first hit +${scoreAfterFirstHit - scoreBefore}), chain ${chainBefore} -> ${game.rules.chain}, mult x${multBefore} -> x${game.rules.mult}`);
   assert.ok(game.stats.bumperHits >= 1, 'bumper hit was not counted');
   // A kicked ball can ricochet into a second bumper within the window —
   // that is the Space Cadet behaviour — so the gain is a multiple of
-  // 1,000, not necessarily exactly one hit.
-  assert.ok(gained >= 1000 && gained % 1000 === 0, `bumper paid ${gained}, not a multiple of the flat 1,000`);
-  assert.strictEqual(game.rules.chain, chainBefore, `bumper fed the chain (${chainBefore} -> ${game.rules.chain}) — forbidden`);
-  assert.strictEqual(game.rules.mult, multBefore, `bumper changed the multiplier (x${multBefore} -> x${game.rules.mult}) — forbidden`);
+  // 1,000, not necessarily exactly one hit. (It can also ricochet into a
+  // target: that target pays its own points, so the total gain need not
+  // stay a multiple of 1,000 — with the triangles the rebound reaches N.
+  // The flat bumper payment itself is covered by the first-hit check above.)
+  assert.ok(checkedFirstHit, 'bumper hit was not observed');
+  assert.ok(gained >= 1000, `bumper paid ${gained}, expected at least the flat 1,000`);
 });
 
 check('pop bumper hit sets the flash and fires a bumper event (sound)', () => {

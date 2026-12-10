@@ -95,6 +95,9 @@ export function createSynth() {
         setTimeout(() => this.tone(f, 0.12, 'triangle', 0.32), i * 60);
       });
     },
+    // Phase C step 1: Dragon Pearl — a small two-note chime (high,
+    // bright) for the mode starting and for the pearl being caught.
+    dragon() { this.tone(1046, 0.2, 'triangle', 0.3); setTimeout(() => this.tone(1568, 0.3, 'triangle', 0.25), 100); },
     rank() { this.tone(784, 0.15, 'triangle', 0.35); setTimeout(() => this.tone(1174, 0.3, 'triangle', 0.3), 120); },
     tilt() { this.tone(140, 0.5, 'sawtooth', 0.3, 60); },
     start() { this.tone(392, 0.1, 'triangle', 0.3); this.tone(523, 0.14, 'triangle', 0.3); },

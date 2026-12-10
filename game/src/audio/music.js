@@ -5,6 +5,7 @@
 //   harbour  — calm night-harbour pad (normal play)
 //   festival — brighter, faster arpeggio (Lantern Festival multiball)
 //   tide5    — tenser, driving arpeggio (TIDE chain at x5)
+//   dragon   — mysterious/tense (Dragon Pearl mode: shoot both ramps)
 // The AudioContext is created only after the player's first gesture
 // (browser autoplay policy): main.js calls start() from its gesture hook.
 // Music never touches the sim — it is render/audio only, driven from
@@ -49,6 +50,25 @@ const THEMES = {
       [52, 56, 59], // E
     ],
     pluck: [],
+  },
+  dragon: {
+    // Slow D-minor arpeggio, ~3 s a chord: Dm - Bb - F - C (i - VI -
+    // III - VII), a low drone under sparse high plucks. Mysterious and
+    // tense for the Dragon Pearl countdown, but deliberately slower and
+    // quieter than festival (bright, 1.6 s) and tide5 (driving, 2.0 s):
+    // the arpeggio ticks at half the festival's pace and the pluck
+    // shimmer (D minor pentatonic, steps 2 and 6) floats above it
+    // instead of driving it. Same fields as the other themes, so the
+    // existing scheduler works unchanged.
+    bar: 3.0, arp: true, padVol: 0.05, bassVol: 0.09, arpVol: 0.03,
+    chords: [
+      [50, 53, 57], // Dm
+      [46, 50, 53], // Bb
+      [53, 57, 60], // F
+      [48, 52, 55], // C
+    ],
+    // Sparse high plucks, D minor pentatonic (D5 F5 G5 A5 C6).
+    pluck: [74, 77, 79, 81, 84, 81, 79, 77],
   },
 };
 

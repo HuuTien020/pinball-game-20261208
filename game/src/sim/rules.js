@@ -48,12 +48,32 @@ export const SCORE = {
   skillGood: 25000,
   skillWeak: 5000,
   lanternBonus: 100000,
+  rolloverBonus: 50000, // all 3 rollovers lit: base, rides the TIDE mult
+  spinner: 1000, // flat, like a bumper: never TIDE-multiplied
+  pearl: 150000, // Dragon Pearl: base, rides the TIDE multiplier like the
+  // lantern bonus (bigger than a ramp 25,000, same order as the 100,000
+  // lantern bonus — the pearl is the table's biggest single shot).
+  pearlPartial: 50000, // Dragon Pearl, partial catch (fix round
+  // 2026-12-10): any TWO ramp hits inside the window when the two
+  // distinct ramps were not both hit. Same order as the rollover bonus
+  // — clearly smaller than the full 150,000, but the mode is no longer
+  // a dead end when the rare Lighthouse ramp will not come.
 };
 export const BALLS_PER_GAME = 3;
 export const DOCK_LANTERNS = 4; // lanterns lit to open the dock
 export const DOCK_LOCKS = 3; // balls locked to start the Festival
 export const RALLY_RAMPS = 3; // ramps on one ball to start a Rally
 export const RALLY_SECONDS = 15;
+// Dragon Pearl: 30 s to shoot BOTH ramps. A ramp ride takes 0.85 s and
+// the ball needs ~3-6 s to travel between ramp attempts, so 30 s allows
+// 3-4 deliberate attempts at both ramps. Raised from 20 s (fix round
+// 2026-12-10): the bot and the Playwright playtest both showed the mode
+// is rare and hard to complete in real play (2 triggers / 0 catches in
+// 3 human-like games), so the longer window makes both the full pair and
+// the existing 2-hit partial catch more achievable. One specific ramp
+// (Lighthouse) is the table's rarest shot, so the window must not be
+// tighter than this.
+export const DRAGON_SECONDS = 30;
 export const FESTIVAL_SAVE_SECONDS = 4; // ball save at Festival start
 
 export const RANKS = [
@@ -93,6 +113,11 @@ export function createRules() {
     lastChainHit: -10, // time of the last chain increment (rate-limited below)
     mult: 1,
     lanterns: [false, false, false, false, false, false, false],
+    // Rollovers (phase C step 4): lit state, one per sensor. The table
+    // geometry lives in table.js; this is the single source of truth the
+    // renderer reads (the table targets' .lit is never set by the sim,
+    // so the rollovers do NOT keep a second copy there).
+    rollovers: [false, false, false],
     ballsLeft: BALLS_PER_GAME,
     ballsPlayed: 0,
     kickbackArmed: true,
@@ -107,6 +132,18 @@ export function createRules() {
     rallyActive: false,
     rallyUntil: 0,
     rallyUsed: false,
+    // Dragon Pearl (Phase C step 1): summoned by completing a RALLY.
+    // Both dragons glow, a pearl appears between the ramp mouths, and
+    // the player has DRAGON_SECONDS to shoot BOTH ramps. The mode never
+    // runs during a Festival (the trigger is skipped, and a Festival
+    // starting mid-mode ends it), and it never touches the TIDE chain.
+    // rampHits counts every ramp entry while the mode runs (fix round
+    // 2026-12-10): two entries of ANY ramp catch a smaller pearl, so
+    // the mode is completable even when the rare Lighthouse ramp will
+    // not come; both distinct ramps still pay the full pearl. lastCatch
+    // is 'full' | 'partial' | null (set by the catch, read by the sim
+    // for its stats).
+    dragon: { active: false, until: 0, pierHit: false, lightHit: false, rampHits: 0, lastCatch: null },
     // Ranks.
     rank: 0,
     nudges: [], // timestamps of recent nudges (for tilt)
@@ -221,12 +258,72 @@ export function onRamp(rules, name) {
     rules.kickbackArmed = true;
     pushEvent(rules, 'KICKBACK RE-LIT — 2 RAMPS IN A ROW', 'save');
   }
+  // Dragon Pearl: a ramp entry while the mode is already running marks
+  // that ramp. Both marked before the countdown ends = the full pearl.
+  // (The ramp that STARTS the mode is not marked: the mode starts after
+  // it, so the player still has to shoot both ramps — the dot-matrix
+  // says "SHOOT PIER, THEN LIGHTHOUSE" from a clean slate.)
+  // Partial catch (fix round 2026-12-10): any TWO ramp entries inside
+  // the window catch a smaller pearl. The bot measured 0 full catches
+  // in 900 s (3 triggers, all ended by drain, 0-1 ramp hits during the
+  // mode) — the 20 s window is too short for two specific ramps when a
+  // ramp comes only ~once per 35 s, and the ball usually drains first.
+  // The full pair still pays the big pearl; the partial is the safety
+  // net, not the goal.
+  if (rules.dragon.active) {
+    rules.dragon.rampHits += 1;
+    if (name === 'Pier Ramp') rules.dragon.pierHit = true;
+    else if (name === 'Lighthouse Ramp') rules.dragon.lightHit = true;
+    if (rules.dragon.pierHit && rules.dragon.lightHit) catchDragonPearl(rules);
+    else if (rules.dragon.rampHits >= 2) catchDragonPearlPartial(rules);
+  }
   if (!rules.rallyActive && !rules.rallyUsed && rules.rampCombo >= RALLY_RAMPS) {
     rules.rallyActive = true;
     rules.rallyUsed = true;
     rules.rallyUntil = rules.time + RALLY_SECONDS;
     pushEvent(rules, `RAMP RALLY — ${RALLY_SECONDS}s, RAMPS x2!`, 'rally');
+    // Completing a Rally summons the Dragon Pearl: the two dragons glow
+    // and the player has DRAGON_SECONDS to shoot both ramps. The 15 s
+    // Rally double-pay and the Pearl countdown coexist; the ramp that
+    // starts the Rally pays normal, as Rally does today.
+    tryStartDragon(rules);
   }
+  return pts;
+}
+
+// Start the Dragon Pearl mode. Returns false (mode skipped, no pending
+// state) when a Festival is running — the two modes never overlap.
+export function tryStartDragon(rules) {
+  if (rules.dragon.active || rules.festival) return false;
+  rules.dragon.active = true;
+  rules.dragon.until = rules.time + DRAGON_SECONDS;
+  rules.dragon.pierHit = false;
+  rules.dragon.lightHit = false;
+  rules.dragon.rampHits = 0;
+  rules.dragon.lastCatch = null;
+  pushEvent(rules, `DRAGON PEARL — SHOOT BOTH RAMPS IN ${DRAGON_SECONDS}s!`, 'dragon');
+  return true;
+}
+
+// Both ramps shot inside the window: the pearl is caught. The reward
+// rides the TIDE multiplier (addScore), like the lantern bonus.
+function catchDragonPearl(rules) {
+  rules.dragon.active = false;
+  rules.dragon.lastCatch = 'full';
+  const pts = addScore(rules, SCORE.pearl, true);
+  pushEvent(rules, `DRAGON PEARL CAUGHT — +${pts.toLocaleString('en-US')}`, 'dragon');
+  return pts;
+}
+
+// Partial catch (fix round 2026-12-10): any TWO ramp entries inside the
+// window, when the two distinct ramps were not both hit. A smaller
+// pearl (50,000 x TIDE) instead of nothing — the mode ends, the player
+// keeps a reward for two ramps, and the full pair stays the big prize.
+function catchDragonPearlPartial(rules) {
+  rules.dragon.active = false;
+  rules.dragon.lastCatch = 'partial';
+  const pts = addScore(rules, SCORE.pearlPartial, true);
+  pushEvent(rules, `DRAGON PEARL — 2 RAMPS — +${pts.toLocaleString('en-US')}`, 'dragon');
   return pts;
 }
 
@@ -240,6 +337,27 @@ export function onCulvert(rules) {
 
 export function onFlipperShot(rules) {
   chainHit(rules, 'flipper');
+}
+
+// ROLLOVERS (phase C step 4): sensors, not targets — lighting one never
+// feeds the TIDE chain (the chain stays targets/ramps/flipper-shots
+// only, like bumpers). All three lit pays the rollover bonus (rides the
+// TIDE multiplier, like the lantern bonus) and resets the set so it can
+// be earned again. Lighting one or two pays nothing.
+export function onRollover(rules, index) {
+  if (rules.rollovers[index]) return { bonus: 0, allLit: false };
+  rules.rollovers[index] = true;
+  if (!rules.rollovers.every(Boolean)) return { bonus: 0, allLit: false };
+  const bonus = addScore(rules, SCORE.rolloverBonus, true);
+  pushEvent(rules, `ROLLOVER BONUS — ALL 3 LIT — +${bonus.toLocaleString('en-US')}`, 'bonus');
+  rules.rollovers = [false, false, false];
+  return { bonus, allLit: true };
+}
+
+// SPINNER (phase C step 4): flat 1,000, never multiplied by TIDE (like a
+// bumper), never feeds the chain.
+export function onSpinner(rules) {
+  return addScore(rules, SCORE.spinner, false);
 }
 
 export function onBumper(rules) {
@@ -278,7 +396,13 @@ export function onDrain(rules) {
   rules.rampCombo = 0;
   rules.rallyActive = false;
   rules.rallyUsed = false;
+  rules.dragon.active = false;
+  rules.dragon.pierHit = false;
+  rules.dragon.lightHit = false;
+  rules.dragon.rampHits = 0;
+  rules.dragon.lastCatch = null;
   rules.lanterns = [false, false, false, false, false, false, false];
+  rules.rollovers = [false, false, false]; // a new ball starts with them unlit
   rules.kickbackArmed = true;
   rules.kickbackUsed = false;
   rules.ballsLeft -= 1;
@@ -327,15 +451,43 @@ export function updateRules(rules, dt) {
     rules.rallyActive = false;
     pushEvent(rules, 'RALLY OVER — 3 RAMPS FOR THE NEXT ONE', 'rally');
   }
+  // Dragon Pearl: the countdown ends with no penalty beyond the lost
+  // opportunity (the chain, the score and the Rally are untouched). A
+  // Festival starting mid-mode ends it at once — the two modes never
+  // overlap, so a dock lock during Dragon play costs the pearl, not the
+  // Festival.
+  if (rules.dragon.active) {
+    if (rules.festival) {
+      rules.dragon.active = false;
+      pushEvent(rules, 'DRAGON PEARL LOST — FESTIVAL TAKES OVER', 'info');
+    } else if (rules.time >= rules.dragon.until) {
+      rules.dragon.active = false;
+      pushEvent(rules, 'DRAGON PEARL LOST — THE PEARL SLIPS AWAY', 'info');
+    }
+  }
   if (rules.tilted && rules.time >= rules.tiltUntil) rules.tilted = false;
 }
 
 // ---- the next objective, in plain words (dot-matrix + idle ticker) ----
-// Priority: Festival > dock lock > dock opening > chain. The second line
-// always names the parallel track (lanterns / chain / rally) so the player
-// sees two objectives at once.
+// Priority: Dragon Pearl > Festival > dock lock > dock opening > chain.
+// The second line always names the parallel track (lanterns / chain /
+// rally) so the player sees two objectives at once.
 export function nextObjective(rules) {
   const lit = litLanternCount(rules);
+  if (rules.dragon.active) {
+    // Dragon first: line 1 names the ramp(s) still needed plus the
+    // seconds left; line 2 keeps the other track (dock / lanterns) in
+    // view. Longest line 1 ("SHOOT PIER, THEN LIGHTHOUSE — 20s", 33
+    // chars) fits the 346 px dot-matrix at 17 px Courier (~337 px).
+    const secs = Math.max(0, Math.ceil(rules.dragon.until - rules.time));
+    const line1 = !rules.dragon.pierHit && !rules.dragon.lightHit
+      ? `SHOOT PIER, THEN LIGHTHOUSE — ${secs}s`
+      : `SHOOT ${rules.dragon.pierHit ? 'LIGHTHOUSE' : 'PIER'} — ${secs}s`;
+    const line2 = rules.dockOpen
+      ? `${DOCK_LOCKS - rules.lockedBalls} MORE LOCK${DOCK_LOCKS - rules.lockedBalls === 1 ? '' : 'S'} FOR FESTIVAL`
+      : `${DOCK_LANTERNS - lit} MORE TARGET${DOCK_LANTERNS - lit === 1 ? '' : 'S'} TO OPEN THE DOCK`;
+    return [line1, line2];
+  }
   if (rules.festival) {
     const line2 = rules.mult >= 5
       ? 'TIDE x5 — KEEP THE CHAIN ALIVE'

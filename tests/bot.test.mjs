@@ -90,6 +90,8 @@ console.log(`  ramp hits: ${game.stats.rampHits}, target hits: ${game.stats.targ
 console.log(`  flipper shots (chain): ${game.stats.flipperShots}, max chain: ${game.stats.maxChain}`);
 console.log(`  dock locks: ${game.stats.locks}, festivals: ${game.stats.festivals}, culvert hits: ${game.stats.culvertHits}, rank-ups: ${game.stats.rankUps}, max rank: ${game.stats.maxRank}`);
 console.log(`  auto-nudges (anti-stuck fired): ${game.stats.autoNudges}, tilts: ${game.stats.tilts}`);
+console.log(`  rollover hits: ${game.stats.rolloverHits}, rollover bonuses: ${game.stats.rolloverBonuses}, spinner hits: ${game.stats.spinnerHits}`);
+console.log(`  dragon pearl: triggers ${game.stats.dragonTriggers}, full catches ${game.stats.dragonCatches}, partial catches ${game.stats.dragonPartialCatches}, timeouts ${game.stats.dragonTimeouts}, festival-cancels ${game.stats.dragonFestivalCancels}, drain-ends ${game.stats.dragonDrainEnds}, pier hits during mode ${game.stats.dragonPierHits}, lighthouse hits during mode ${game.stats.dragonLightHits}`);
 console.log(`  final state: ${game.state}, score: ${game.rules.score.toLocaleString('en-US')}`);
 
 let failures = 0;

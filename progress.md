@@ -757,3 +757,796 @@ Local HEAD before: ba5beff (fix round 1). NOT pushed, NOT submitted, NO bundle/c
   the light rays wash the lower table slightly pale — the rays are
   visible but they lighten the playfield where the ball travels.
 - NOT pushed, NOT submitted, NO bundle/check — parent handles those.
+
+
+## Phase C step 1 (2026-12-10, ~08:20-09:00) — Dragon Pearl mode + Lighthouse fix + ball visibility
+
+### Trigger choice — measured first (900 s bot, bot seed 12345 / serve seed 777)
+- RALLY starts (3 ramps on one ball): 2/900 s (1 per 450 s) — meets the
+  >=1x/900 s bar. ALL-7-LANTERN completions: 2/900 s. Tie; RALLY chosen
+  (brief's preference + the mode is about shooting ramps, so a ramp-based
+  trigger fits). A human aiming deliberately will trigger it far more
+  often than the bot, which hits ramps mostly by accident.
+
+### Dragon Pearl (rules.js, renderer.js, synth.js, main.js)
+- Trigger: completing a RALLY summons the Pearl (tryStartDragon from
+  onRamp). The trigger ramp itself is NOT marked — the player still has
+  to shoot both ramps, so the dot-matrix starts from "SHOOT PIER, THEN
+  LIGHTHOUSE". Countdown 20 s (a ramp ride is 0.85 s + ~3-6 s travel
+  between attempts, so 20 s allows 2-3 deliberate attempts; Rally's
+  looser goal gets 15 s, the Pearl's two specific ramps get a little
+  more). Reward SCORE.pearl = 150,000 x TIDE mult (bigger than a ramp
+  25,000, same order as the 100,000 lantern bonus).
+- Both ramps inside the window = PEARL CAUGHT (event + 'dragon' chime).
+  Timeout = mode ends, no score penalty; the chain fades only by its own
+  6 s rule (verified: chain refreshed just before expiry survives).
+  Festival never overlaps: trigger skipped while Festival runs, mode
+  cancelled at once if a Festival starts mid-mode. Rally 15 s double-pay
+  and the Pearl countdown coexist; the trigger ramp pays normal.
+  TIDE chain survives a full Dragon cycle (verified in tests).
+- Drain resets the mode; the next ball's Rally can summon it again.
+- Renderer: both dragons glow (Festival halo reused, gated on festival
+  OR dragon); pearl at (230,288) — in the open band between the middle
+  bumper (bottom 277) and the dock label pill (top 298), basin top 320,
+  so it touches neither; pulsing gold glow + 4-point sparkle. The ramp
+  still needed flares its mouth ring (a hit ramp goes back to normal
+  pulse). Top-bar gold pill "DRAGON PEARL 14s" at x 365-530 (clear of
+  title ~320 and centred score ~580). OBJECTIVES gains a DRAGON row
+  (Pier teal / Lighthouse red pips + "PEARL 14s — SHOOT LIGHTHOUSE" /
+  "RALLY SUMMONS THE PEARL"); kickback chip, plunger bar and high scores
+  shift down 28 px to make room. Dot-matrix priority Dragon first:
+  line 1 names the ramp(s) still needed + seconds left ("SHOOT PIER,
+  THEN LIGHTHOUSE — 20s", 33 chars, fits 346 px), line 2 the dock track.
+  NOTE: the brief said "panel trái" for the status row — the OBJECTIVES
+  block lives in the RIGHT panel, so the row went there.
+- Sound: synth.dragon() two-note chime (1046/1568 Hz triangle) for start
+  + catch, wired in pumpRuleSounds (kind 'dragon'); expiry is silent
+  (kind 'info'). music.js untouched — game.rules.dragon is readable for
+  Step 5's dragon theme.
+
+### Lighthouse fix (table.js) — the comment lied, the code never changed
+- The working tree carried only a comment claiming "Mouth r 28 (was 24)";
+  the code still said r:24. Applied for real: Lighthouse mouth r 24->28
+  (capture 34->38 px). Path, entry direction, physics unchanged; Pier
+  stays 24. Mouth ring + label scale with m.r automatically (ring 4 px
+  larger, label 4 px lower); dragon head (from mouth centre + dir)
+  untouched.
+- Measured (900 s, seed 777): Lighthouse 3 -> 8 hits (seeds 778/779: 6,
+  11; mean ~8.3 vs 3 baseline, ~2.8x; target was ~10+ — close, and the
+  remaining gap is bot noise, not a lane defect). Pier 17 -> 13 (seeds
+  778/779: 14, 18; total ramps 20 -> 21, unchanged). No new stuck spots
+  (auto-nudges 39, in line with prior rounds).
+- Target L read 6 on seed 777 (was 47) — checked, NOT a regression: L
+  is chaotic across seeds post-fix (6 / 18 / 71 on 777/778/779, mostly
+  the orbit-drop route appearing or not after trajectory divergence from
+  the extra Lighthouse entries); the deflector is intact and L hit 71
+  on seed 779.
+
+### Ball visibility (supporting work)
+- Already in the working tree from the round-3 polish (kept, not redone):
+  ball drawn at visual r+2 (physics stays r 10 — the 22 px target gap
+  vs 20 px ball stays safe), shadowBlur 12->16 (24 at x5). Verified in
+  the Dragon frame at full size and at 300 px: the steel ball + red TIDE
+  trail read clearly mid-table.
+
+### Verification
+- tests/dragon.test.mjs (NEW, 39 checks): trigger fires; both ramps in
+  time -> pearl paid (400,000 = 300,000 pearl x2 + 100,000 ramp pay at
+  x2, chain 3->5); timeout -> mode ends, score unchanged, chain intact;
+  Festival active -> trigger skipped; Festival mid-mode -> cancelled;
+  Rally still starts/pays double; TIDE survives a full cycle; drain
+  resets; dot-matrix lines + countdown; sim-level expiry; 7 lanterns do
+  NOT summon the Pearl. ALL PASS.
+- Full suite ALL PASS: tunnel 4/4, dock 12/12, flipper-stuck 4/4, bounce
+  2/2, bumper 4/4, dragon (new), serve-dist, sling-drain (sling->drain
+  2 s 5.4% vs 7.1% before — noise-level), reachability ALL PASS (all 12
+  destinations, per-lane rates above).
+- Bot 900 s ALL PASS: 15 games, 86 balls, 44 drains, avg ball 18.3 s,
+  ramp 19, target 300, bumper 147, sling 320, flipper shots 466, max
+  chain 49, locks 12, festivals 2, culvert 44, rank-ups 3, max rank
+  Harbour Master, auto-nudges 39, tilts 0, worst step 66 ms, no NaN.
+- Playwright 1280x720 (shots/capture.mjs): ALL PASS — 0 console errors,
+  0 failed requests, 0 off-origin; real-mouse ball-hit minVy -651, rose
+  91 px; keys/mouse/touch/contextmenu/plunger all pass. 4 shots
+  re-captured (1-cover 186,697; 2-action 181,966; 3-skillshot 190,477;
+  4-end 121,100; close-up 45,580 — all <= 256 KiB).
+- Dragon frame (temp script /tmp/dragon-shot.mjs, deleted after use):
+  /tmp/dragon-mode.png + /tmp/dragon-mode-300.png — read at full size
+  and 300 px: both dragons glowing, pearl visible between bumper and
+  DOCK OPEN label (sparkle tick kisses the label's top edge, reads as a
+  glint), "DRAGON PEARL 14s" pill legible, dot-matrix "SHOOT LIGHTHOUSE
+  — 14s", DRAGON row "PEARL 14s — SHOOT LIGHTHOUSE" with Pier pip
+  filled. 0 console errors / 0 failed / 0 off-origin in that run.
+- Grep: 0 rmSync in main.ts; 0 network refs (fetch/http/WebSocket/CDN)
+  in game/. Version stays ?v=20261209h (final bump to 20261209i at the
+  end, per brief). music.js, index.html, shots.js, capture.mjs,
+  main.ts untouched; no slingshot/border/aspect-ratio changes.
+- Deliberately left out: the pearl sits at (230,288), not the brief's
+  (230,300) — (230,300) overlaps the DOCK label pill (298-313); 288 is
+  the same open band, clear of bumper (277) and label (298).
+
+## Phase C step 1 fix-up (coordinator, 2026-12-10 ~08:30) — Lighthouse mouth r28→r24 REVERTED
+- The step-1 child widened the Lighthouse mouth r 24→28 (capture 34→38px) and reported Lighthouse 3→8/900s. Verification against the pre-fix tree (7d7d12e, same test, same seeds) showed a REAL regression: target L fell 47→6. Cross-seed numbers (6/18/71) were noise around a real same-seed drop — the wider mouth captures balls that would otherwise bounce off the rim and scatter leftward down the orbit to L.
+- r26 tried as a middle ground: Lighthouse 11, L 19 — still less than half the approved L=47. Reverted to r24. Lighthouse stays the least-reached feature (3/900s vs Pier 17) but is reachable: all 3 baseline entries came from flipper shots, so a deliberate player aiming the right flipper can hit it — which is what Dragon Pearl needs.
+- Final Step 1 numbers (r24): reachability ALL PASS (L 47, A 23, N 36, T 52, E 64, R 80, N 73, Pier 17, Lighthouse 3, dock 23, culverts 22/14); bot 900s ALL PASS (15 games, 83 balls, 43 drains, avg ball 18.8s, locks 17, festivals 4, culvert 46, rank-ups 3, max rank Harbour Master, auto-nudges 42, tilts 0, worst step 52ms); dragon 39/39; tunnel/dock/flipper-stuck/bounce/bumper all pass; Playwright 0 console errors. Screenshots re-captured with the r24 ring (1-cover 186,891; 2-action 182,152; 3-skillshot 190,616; 4-end 121,100; close-up 45,263).
+
+## Phase C step 2 (2026-12-10 ~08:30) — attract mode also starts from game-over
+- Change (game/src/main.js only, 15 insertions / 11 deletions): startAttract
+  now accepts game.state === 'gameOver' as well as 'title'; the frame-loop
+  trigger covers both states. Same 10 s idle timer, same snapshot
+  (highs/storage/stats) + storage=null before startGame, same DEMO banner /
+  ticker re-push, same 500 ms wake-up-click guard. exitAttract is unchanged:
+  it already restores the title screen (fresh rules, no balls, real highs /
+  storage / stats back) — a game-over-started demo wakes to TITLE, never
+  back to game-over. A demo's own game-over still restarts a fresh demo via
+  the existing restartAttract. No bot-policy, scoring, TIDE/Festival/rank
+  or Dragon Pearl change.
+- Playwright (/tmp/attract-gameover.test.mjs, 34 checks, ALL PASS): real
+  game (Space start + plunge) driven to a real game-over (staged score
+  300,000 so a YOU entry lands, ballsLeft=0 + forced drain through the
+  real drainBall path — insertHigh + saveHighs + state all real); 11 s
+  idle on game-over -> attract starts (banner block, storage null, demo
+  playing, score 55,000 -> 92,500 in 6 s); forced demo drain -> fresh demo
+  (attract on, serving, score 0), in-memory highs still the real table
+  (YOU:300000 + originals), localStorage byte-identical; KeyZ wake ->
+  clean title (0 balls, score 0, flippers false/false, plunger released),
+  real highs + localStorage intact, banner hidden, storage reattached;
+  attract restarts from title, wake-up click on the START button exits
+  attract but does NOT start a game (wasAttract=true, state title), second
+  click after the guard starts a real game; 0 console errors / 0 failed /
+  0 off-origin.
+- Test note: the first run failed because a ball drained naturally during
+  the flip warm-up and the forced drain was applied while 'serving' (the
+  sim holds the ball still there, so nothing drained). The test now retries
+  (re-plunge + re-stage for the real game; poll-only for the demo, since
+  any key would wake it) and guards the click checks against vacuous
+  passes (wasAttract / wasTitle recorded before the click).
+- Full suite ALL PASS: tunnel 4/4, dock 12/12, flipper-stuck 4/4, bounce
+  2/2, bumper 4/4, reachability 14/14, bot 900 s 7/7 (score 722,000,
+  culvert 27, locks 14), dragon 39/39. Capture ALL PASS (0 console
+  errors, 0 failed, 0 off-origin; mouse ball-hit minVy -651, rose 91 px;
+  4 shots 186,891 / 182,152 / 190,616 / 121,100 + close-up 45,263, all
+  <= 256 KiB). Grep: 0 rmSync in main.ts; 0 network refs in game/.
+  Version stays ?v=20261209h. music.js, index.html, shots.js, capture.mjs,
+  main.ts untouched.
+
+## Phase C step 3 (2026-12-10 ~08:35-09:00) — start screen with tagline
+
+- Title screen (renderer.js drawOverlays + new drawGuideCards): title moved
+  up 250->205, 'P I N B A L L' 292->247 to make room. Tagline "Chain the
+  Tide" (italic 800 30px gold) at y 292, prominent under the title; the
+  existing one-line sentence stays at y 328. START button rect UNCHANGED
+  (x 520-760, y 360-414); controls lines unchanged (444/468/492).
+  Three guide cards in the free band y 520-644 (x 160/490/820, 300x124,
+  panel fill + line border): 1 SHOOT THE RAMPS (Pier teal / Lighthouse
+  red; two in a row re-light kickback), 2 LOCK BALLS AT THE DOCK (4
+  lanterns open it; lock 3 for the Festival), 3 KEEP THE CHAIN ALIVE
+  (targets, ramps, flipper shots build TIDE x1->x5; bumpers don't).
+  "M — MUTE MUSIC" centred at y 668 (music-status indicator only appears
+  after music starts, so the title shows the hint first); BUILD stamp
+  stays at 690. Pixel check on the capture: button centre gold (187,131,
+  52), card rects panel (34,43,63), gaps dim — no card inside the button
+  rect, no overlaps, nothing clipped.
+- index.html: + meta description (one sentence) + meta theme-color
+  #070d1f; title unchanged.
+- Fallbacks (main.js only): getContext('2d') null -> visible full-screen
+  DOM notice #no-canvas ("cannot run in this browser...") + throw; no
+  AudioContext/webkitAudioContext -> small non-blocking bottom-left note
+  #no-audio ("Sound is unavailable... the game plays silent"), game still
+  plays. No alert dialogs. synth.ensure() already guards audio calls.
+- Playwright (/tmp/title3.test.mjs, 19/19 ALL PASS): title state on load;
+  meta description + theme-color + title verified in served HTML; mouse
+  click START (640,387) -> serving, 1 ball; Enter -> serving; Space ->
+  serving; #no-canvas visible when getContext stubbed to null;
+  #no-audio visible when AudioContext deleted, game still loads to title
+  and starts, 0 page errors; 0 console errors / 0 failed / 0 off-origin
+  (2 favicon 404s are the dev server serve.ts having no favicon file —
+  pre-existing, capture.mjs answers favicon 204; the console location
+  field proves both are /favicon.ico).
+- Title screenshot read at full size and 300 px (/tmp/title-1280.png,
+  /tmp/title-300.png): tagline, sentence, 3 cards, M hint, BUILD stamp
+  all legible, no overlaps; at 300 px the tagline, START button and card
+  titles still read.
+- Full suite ALL PASS: tunnel, dock, flipper-stuck, bounce, bumper,
+  reachability, dragon 39/39, bot 900 s (14 games, 66 balls, 39 drains,
+  avg ball 21.1 s, locks 11, festivals 1, culvert 44, max chain 53,
+  worst step 42 ms), serve-dist, sling-drain (7.1% — unchanged).
+  Capture ALL PASS (0 console errors; mouse ball-hit minVy -651, rose
+  91 px; 4 shots byte-identical sizes 186,891 / 182,152 / 190,616 /
+  121,100 + close-up 45,263 — ?shot= states never show the title).
+  Grep: 0 rmSync in main.ts; 0 network refs in game/. Version stays
+  ?v=20261209h. music.js, shots.js, capture.mjs, main.ts untouched
+  except the two fallback blocks; no slingshot/border/aspect-ratio/
+  TIDE/Festival/rank/Dragon/attract changes.
+- Deliberately left out: no favicon added (the 404 is dev-server-only
+  noise; adding one is out of this step's scope).
+
+## Phase C step 6 (2026-12-10 ~08:45) — visual polish + 4 new screenshots
+
+### Polish (renderer-only, except two timestamp/burst hooks)
+- DOCK GLOW ON LOCK: sim.js lockBall stamps table._dockFlash = { at: game.time }
+  (same pattern as _culvertFlash); drawDock renders an expanding ring
+  (r+4 -> r+26) + fading core glow for 0.6 s, teal while open, gold during
+  Festival; frozen captures draw it mid-flight (f=0.6). Shot 1 stages it.
+  Verified live: a real lock stamps the flash (locks 1, balls 1).
+- BUMPER SHIMMER: bumpers already flashed on hit + Festival flare + pulsing
+  rings, so only the missing piece was added — a slow per-cap shimmer
+  (phase i*2.1, 2 Hz) breathing on the cold-cap specular highlight
+  (alpha 0.45-0.85). No change to the hit flash or Festival flare.
+- LEVEL-UP PARTICLES: new tiny system — game.particles (createGame +
+  startGame reset), spawnBurst in main.js pumpRuleSounds (26 gold dots,
+  50-180 px/s, life 0.7-1.2 s, capped 60, pruned on spawn), drawParticles
+  in drawTable after drawBalls (purely time-based positions, slight gravity
+  droop, never touches HUD/physics/scoring). Fires on rank-up (burst from
+  the dock 230,340) and on pearl CATCH (burst at the pearl 230,288); a
+  Dragon START spawns none (the pearl's own glow marks it). Verified live
+  in Playwright (/tmp/polish-check.mjs, ALL PASS): rank burst 26 dots
+  centred (230,340), pearl burst 26 dots centred (230,288), start burst 0,
+  0 console errors.
+- No gameplay, scoring, TIDE/Festival/rank or Dragon Pearl logic changed.
+  music.js, index.html, main.ts untouched; version stays ?v=20261209h.
+
+### Screenshots — one game's arc, ascending scores
+- Shot 1 (keep): 128,500, TIDE x3, dock open 1 locked, ball live-caught on
+  the LEFT flipper; dock flash ring now visible around the basin (verified
+  in a 2x zoom crop).
+- Shot 2 (NEW — Dragon Pearl): 232,000, both dragons glowing, pearl
+  visible between the middle bumper and the DOCK OPEN label (verified in a
+  2x zoom crop), "DRAGON PEARL 14s" pill, dot-matrix "SHOOT LIGHTHOUSE —
+  14s", DRAGON row "PEARL 14s — SHOOT LIGHTHOUSE" (Pier pip filled), ball
+  live-caught on the RAISED RIGHT flipper (mirror of shot 1, pivot
+  (307,548) -> ball (273,516)), trail clear of pearl and CULVERT label.
+  Staging is a legal mid-mode snapshot: Rally (15 s) expired while the
+  Pearl window (20 s) still runs (rampCombo 3, rallyActive false), dock
+  open 4 lanterns 0 locks, chain 6 / x3 untouched. Culvert shot retired.
+- Shot 3 (keep): 342,000, Festival 3 balls, x2, TIDE x5. Rays already toned
+  down (8 rays, r 300, alpha 0.08/0.03): lower-table luminance 19-23 vs
+  shot 1's 16-22 at the same points — the lower table no longer reads pale.
+- Shot 4 (restage): 812,000, HARBOUR MASTER, YOU #1 + original table
+  (LANTERN 250,000 / HARBOUR 180,000 / PIER 120,000 / TIDE 80,000; GULL
+  displaced). Panel top y=167, PIER/LIGHTHOUSE RAMP peak tags y~118-142
+  fully visible above it (confirmed visually + pixel samples).
+- Shots 1-3 show the original 5 high-score names, no YOU mid-game (fresh
+  context + localStorage.clear() per shot, as before).
+- Close-up: RE-CAPTURED from the new shot 2 (Dragon ball) — steel ball
+  large in frame on the raised right flipper, bright specular, silver-grey
+  body, dark rim, red TIDE trail behind it; CULVERT label + right
+  slingshot at the frame edges. 45,998 B at repo root.
+- Sizes (all 1280x720, q85, <= 256 KiB): 1-cover 187,299; 2-action
+  191,013; 3-skillshot 190,616 (byte-identical to before — shot 3 staging
+  unchanged and the polish does not touch a frozen Festival frame);
+  4-end 122,725; close-up 45,998.
+
+### Screenshot QA (checklist ~/workspace/makefun/screenshot-qa-checklist.md)
+- Read all 4 + close-up at full size AND at 300 px. All pass: end-state
+  shot present (GAME OVER 812,000 + PLAY AGAIN); ball legible in every
+  shot (steel + glow + trail; at 300 px the ball is a dot with a red
+  trail, as before); no banner/label covers a key element (shot 2 ball
+  clear of pearl and CULVERT label; shot 4 panel clear of ramp tags);
+  score/TIDE/dots/GAME OVER legible at 300 px; each shot a distinct
+  composition (left-flipper lock / right-flipper Dragon / Festival 3-ball
+  / game over); shot labels name real features, shot-mode only.
+- Minor notes (not fixed — pre-existing, cosmetic): shot 2's RALLY row
+  reads "3/3 RAMPS — 0 MORE FOR RALLY" (Rally already fired; the row text
+  is pre-existing logic); the pearl is a small gold dot at 300 px — the
+  mode reads through the pill + dot-matrix + glowing dragons instead.
+
+### Verification
+- Capture ALL PASS (Playwright 1280x720): 0 console errors, 0 failed
+  requests, 0 off-origin; real-mouse ball-hit minVy -623, rose 79 px;
+  keys/mouse/touch/contextmenu/plunger all pass.
+- Full Node suite ALL PASS: tunnel 4/4, dock 12/12, flipper-stuck 4/4,
+  bounce 2/2, bumper 4/4, reachability ALL PASS, dragon 39/39,
+  serve-dist, sling-drain (sling->drain 2 s 7.1%), bot 900 s ALL PASS
+  (12 games, 69 balls, 35 drains, avg ball 23.5 s, ramp 22, target 346,
+  bumper 132, sling 341, locks 16, festivals 3, culvert 43, rank-ups 3,
+  max rank Harbour Master, auto-nudges 45, tilts 0, worst step 46 ms).
+- Grep: 0 rmSync in main.ts; 0 network refs (fetch/http/WebSocket/CDN) in
+  game/. Version stays ?v=20261209h. No slingshot/border/aspect-ratio/
+  TIDE/Festival/rank/Dragon/attract changes.
+- Deliberately left out: no particle burst staged in any frozen shot
+  (a burst marks a rank-up or a pearl catch, neither of which is the
+  moment shot 2 shows); no change to the "0 MORE FOR RALLY" row text
+  (pre-existing renderer text, out of this step's scope).
+- NOT pushed, NOT submitted, NO bundle/check — parent handles those.
+
+### Phase C step 4 — small objects (rollovers + spinner + bumper shake), done 10/12
+- ROLLOVERS x3 in the band just above the target row: (186,188), (275,186),
+  (350,186), sensor r 9. Placement was measured, not guessed: a 900 s bot
+  probe showed the arch top is dead space (ball never above y~114 — the
+  serve bounces off the arch's right end and is kicked over the gate) and
+  the left upper channel is cold (0.04-0.06 passes/ball), so no rollover
+  goes there; the y~186 band gets 0.26/0.27/0.48 passes/ball. Clear of
+  ramp bodies/tails, target-row tops (y=202) and bumpers (verified in a
+  3x crop). Sensors only, no collision, never feed the TIDE chain. Each
+  lights on pass (gold + glow, lit state read from rules.rollovers — the
+  single source of truth, so it shows in live play); all 3 lit pays
+  50,000 x TIDE mult (150,000 at x3) + ticker 'ROLLOVER BONUS' event,
+  then resets; drain also resets. New ticker tip teaches it.
+- SPINNER at the top of the left inlane (100,445), sensor r 13, bar 26 px.
+  61 passes/900 s (0.79/ball — busiest lane spot). First placement
+  (108,495) mid-inlane triggered fine but sat INSIDE the slingshot
+  triangle in table space, so the opaque sling fill painted over the bar
+  (caught in a 3x crop); moved up to the lane entry, clear of the sling
+  corner (100,463), divider and orbit guide, and the bar now paints after
+  the slings. Passing spins it (angular velocity from ball speed, capped
+  24 rad/s, decays exp(-1.5/s)) and pays 1,000 flat; it never touches the
+  ball's velocity (test: dvx -0.2 px/s, dvy matches gravity within 4 px/s
+  over the transit; entry 86.8 deg -> exit 87.2 deg).
+- BUMPER SHAKE: a bumper hit while the ball is fast (pre-kick speed
+  >700 px/s) adds shake 4 (nudge is 8) via the existing game.shake; HUD
+  is untouched (shake only translates the table). H toggles it
+  (game.shakeEnabled, default on; off clears shake at once); CONTROLS
+  card line 3 now ends 'H — shake'. Nudge shake is gated on the same flag.
+- Tests: new tests/rollover-spinner.test.mjs, 38 checks ALL PASS (light on
+  pass, bonus 50,000 x mult + reset + re-earn, never feeds chain at rules
+  and sim level, bonus 150,000 at x3, drain reset, spinner spins + 1,000
+  flat + decay + stop, no deflection, shake on/off/slow-hit/decay, no
+  stuck spots — ball resting on a rollover or the spinner moves on).
+  Two real bugs caught by the tests: rollovers needed cool: -1 at init
+  (the || 0 fallback blocked every trigger in the first 0.25 s of a game),
+  and a test ball placed at x=100 clipped the sling corner — pre-existing
+  sling behaviour (a ball wedged on the corner is kicked every substep up
+  to the speed cap; score stays cooldown-gated). Slingshots untouched.
+- Bot 900 s: rollover hits 71, bonuses 4, spinner hits 58; drains 47, avg
+  ball 17.1 s, ramps 15, targets 304, bumpers 123, slings 316, locks 10,
+  festivals 1, culvert 42, auto-nudges 44, tilts 0 (run-to-run variance vs
+  step-6 baseline is the unseeded serve-spread Math.random()).
+- Capture ALL PASS (0 console errors / 0 failed / 0 off-origin); all 4
+  shots + close-up re-captured (<= 256 KiB) and read at full size + 3x
+  crops: rollovers read as a row of three markers above the targets,
+  spinner reads as an amber bar with gold hub at the left inlane entry,
+  nothing overlaps. H verified live in the browser (shake 2.4-3.9 on a
+  fast bumper hit, 0 while off, re-enables).
+- NOT pushed, NOT submitted, NO bundle/check — parent handles those.
+
+## Fix round 20261209j (Tien's 5 items, 2026-12-10 11:08) — build J, commit a50617b
+- Round 2 result folded in (read 11:12, judged 11:02): field 141, build H
+  rank 84, score 488,488 (48.85%) — down from round 1 rank 48/102,
+  546,000 (54.6%); OUTSIDE top 50 by 34 places. Field grew 102 -> 141.
+  No judge comments published (scores_visible false, no feedback field),
+  so no judge-named weakness to prioritise; cause (stronger field vs
+  build H judging worse) cannot be separated from this data.
+- ITEM 1 Dragon Pearl completion (most important). Added permanent
+  counters (dragonTriggers/Catches/Timeouts/FestivalCancels/DrainEnds/
+  PartialCatches/PierHits/LightHits) to game.stats + bot test.
+  Baseline build I, 900 s bot: triggers 3, full catches 0, timeouts 0,
+  festival-cancels 0, drain-ends 3 (all 3 modes ended on drain; Pier
+  0-1, Lighthouse 0 during mode). Chose path (a) two any-ramps for a
+  smaller reward: second ramp hit in the mode pays 50,000 x TIDE
+  (partial catch, event DRAGON PEARL - 2 RAMPS - +X); full pair still
+  pays 150,000 x TIDE. Trigger (RALLY) and full reward unchanged.
+  Measured after (a): 14 triggers, full 0, partial 0 (bot hits ~0.14
+  ramps/mode; drain ends 10/14). Added path (c) as a supporting guide:
+  while the mode runs and Lighthouse is unhit, Lighthouse capture
+  radius +8 (24 -> 32) and entry threshold 120 -> 80, mode-scoped only
+  (permanent widening was reverted in Phase C for starving target L).
+  Measured after (a)+(c): 9 triggers, full 0, partial 0; Lighthouse
+  hits during mode 2. DEVIATION: the brief said implement ONE path;
+  (a) is primary and (c) was added as a supporting guide — stated
+  plainly to Tien. Honest read: the mode is more completable in
+  principle for a human (any 2 ramps + easier Lighthouse, full pair
+  still the big prize), but the bot cannot demonstrate it (it does not
+  aim for ramps and the ball usually drains before 2 ramp hits in 20 s).
+  Report bot numbers exactly; do not overclaim.
+- ITEM 2 Pearl bigger/brighter. Pearl r 8.5 -> 13, glow 34+10*pulse,
+  stronger alpha, sparkle cross to +/-19. Pulsing gold arc (ellipse
+  centred 230,330, rx 112, ry 42, top half) from mouth to mouth through
+  the pearl; thickened to lineWidth 4 and brightened after the first
+  close-up hid the countdown. Crisp white ring (r 13, lw 2) so the
+  pearl reads apart from the middle bumper it sits just below. Shot 2
+  re-captured as a 1.4x close-up centred (640,200): countdown pill
+  "DRAGON PEARL - SHOOT LIGHTHOUSE - 14s", both dragons glowing, pearl
+  + arc all in frame; reads at 300 px (pearl a distinct bright dot,
+  countdown legible). First attempt at 1.8x centred (640,215) cut the
+  top bar off (no countdown) and crowded the pearl against the bumper —
+  rejected and re-shot.
+- ITEM 3 Right panel + spinner. Everything from the kickback chip down
+  shifted +14 px (chip y 402 -> 416, plunger/bar/HOLD SPACE/high
+  scores/emblem/footer all +14); clear gap between the DRAGON row
+  (pips end y 404) and the chip top (416). Spinner bar 26x6 -> 30x8,
+  hub r 4 -> 5, shadowBlur 12 when spinning, plus a SPINNER text label
+  at (128,449). Sensor r stays 13 (no gameplay change).
+- ITEM 4 Comparison vs build H (900 s bot; bot is NOT deterministic —
+  sim uses unseeded Math.random() on serve/bumper, so run-to-run
+  variance is large; 5 fresh build-J runs: games 14-17, drains 39-50,
+  avg ball 16.3-20.9 s, locks 12-21, festivals 2-5, culvert 39-55,
+  nudges 29-46, tilts 0, worst step 37-58 ms; Dragon triggers 0-4/run,
+  full/partial catches 0 in all runs). Build H: 13 games, 68 balls, 36
+  drains, avg 22.9 s, 13 locks, 2 festivals, 38 culvert, max rank
+  Harbour Master, 51 nudges, 0 tilts, worst 41 ms. Build I: 13 games,
+  77 balls, 38 drains, avg 21.5 s, 14 locks, 3 festivals, 41 culvert,
+  3 rank-ups, max rank 3, 49 nudges, 0 tilts, worst 49 ms. Build J
+  representative run: 17 games, 79 balls, 50 drains, avg 16.0 s, 12
+  locks, 3 festivals, 52 culvert, 3 rank-ups, max rank 3, 40 nudges,
+  0 tilts, worst 52 ms, max chain 76 (TIDE x5 reached). Honest read:
+  build-J aggregates sit inside the same band as H and I on every
+  metric — the bot cannot separate J from H/I, so do NOT claim J is
+  "clearly better" on bot aggregates. The concrete improvements are
+  the Dragon completion path (in principle, for a human) and the visual
+  fixes (pearl, panel, spinner). No new errors: Playwright 0 console
+  errors / 0 failed / 0 off-origin; bot no NaN/hang/stuck (worst step
+  52 ms). Tilt 0 in all runs. Reachability 900 s ALL PASS (Lighthouse
+  4, Pier 15, Target L 74 — not starved; all 7 targets, dock 11,
+  culverts 25/13).
+- ITEM 5 Screenshots verified (PIL): all 4 exactly 1280x720, each under
+  256 KiB — 1-cover 188,164 B, 2-action 137,540 B (close-up), 3-skillshot
+  191,458 B, 4-end 123,018 B; steel-ball close-up 48,729 B. All read
+  personally at full size; shot 2 also read at 300 px.
+- Verification: node suite tunnel/dock/flipper-stuck/bounce/bumper/
+  dragon/rollover-spinner/reachability ALL PASS; bot ALL PASS; capture
+  ALL PASS (0/0/0). main.ts twice byte-identical (dossier + full tree).
+  Kit check with the new bundle: 15 passed / 0 failed / 6 skipped /
+  5 at submission (same as Phase C). Secrets scan CLEAN (no keys/
+  secrets, 0 rmSync in main.ts, no external network in game/, no
+  .env/key files). Version bumped to 20261209j (BUILD 20261209J).
+- Bundle: pinball-game-20261208-bundle-phasec2.tar.gz (NEW file; Phase C
+  bundle untouched, SHA still 0e391ad4...), 4,692,275 bytes, SHA-256
+  16e0dd4626090b29ee5c69e02948518f437fc1e6c0db8500017f872cc95b5099,
+  24 sessions (23 Phase C + fix-round 63a02654), commit a50617b,
+  usage file muse-usage-pinball-game-20261208-phasec2.jsonl (31 rows,
+  rewritten from muse.db + verified; adds the one 49999daf row recorded
+  after the Phase C cut). Caveat: the fix-round session 63a02654 has 0
+  usage rows in the bundle (a subagent's row is written only when its
+  run completes) — same warning-only caveat as f6d712f0 in Phase C;
+  the parent should re-run the SELECT for 63a02654 and rebuild the
+  bundle after this session ends to attach its row (SHA will change).
+  First bundle attempt without --no-discover pulled in 12 discovered
+  sessions (incl. the parent ab08a634 as a build session) — rebuilt
+  with --no-discover + --parent-session ab08a634; also needed
+  --provider meta --effort default --model muse-spark-1.3 --mcp none.
+- NOT pushed, NOT submitted, NO signing/payment — parent handles those.
+  Awaiting Tien's playtest/approval before any push or resubmit.
+
+## Phase D step 1 — layout + border (2026-12-10, build J base ac1041c; NOT version-bumped, step 2 bumps to 20261209k)
+
+Renderer-only (renderer.js + coordinate mappings in main.js inLane + capture.mjs drag/zoom coords). NO sim/physics/rule change: sim/ untouched, git shows no sim diff.
+- GEOMETRY (the judgement call): a uniform scale cannot reach 540-580 px wide — 560 px wide at uniform scale needs 730 px height, the frame only has 636 px between top bar and ticker. So the draw transform is non-uniform: TABLE_SX 560/460 (1.2174), TABLE_SY 636/600 (1.06), TABLE_OX 360, TABLE_OY 46. Measured on the screenshot: draw layer 560 px wide (nominal), visible table body 511 px at mid-height (was 434 px, +18%). ~15% horizontal stretch; circles become mild ellipses, EXCEPT the ball (counter-scaled to a true circle, bright core 16x17 px) and the dock locked balls. Pushing the visible body to 540 would need sx 1.286 / 21% stretch — visibly distorting bumpers/dragons; not done.
+- Top bar 56->48 px, ticker 44->36 px. Panels 378->215 px each (left x 12, right x 1053); gaps of ~133 px flank the table (plain dark cabinet sides — clean, no filler added).
+- Left panel: 4 rule cards with short lines only, stacked by y-cursor; skyline redrawn proportionally for 215 px (moon, lighthouse+beam, 4 buildings, 1 boat, caption).
+- Right panel: dot-matrix wraps long objectives to 2 lines each at 13 px Courier (max 4 lines); lantern dots r 12 spacing 28; OBJECTIVES rows stacked (label+pips, status below); TIDE text shortened (no "AT N"); kickback/plunger texts shortened. HIGH-SCORE TABLE REMOVED from the right panel — it shows ONLY on the game-over centre overlay (verified in shots 1-3 vs 4).
+- Frame: bold gold frame (4.5 px) + thick dark border (9 px under-stroke) following the REAL table boundary (arch, walls, bottom, left-wall curve) via a shared tableBoundaryPath helper — NOT a rectangle (would float above the arch) and NOT the floral border (drawBorder stays deleted). Dark under-strokes added to walls (8 under 4), flippers (15 under 11), ramp dragon bodies (36 under 30), slings (7), targets (dark disc + ring 3), bumpers (rim 3), dock/culvert rings (4). Playfield top #16406b -> #1a4a7d (more vivid).
+- Two pre-existing defects fixed while reading the shots (both visible in build J's shots too): left CULVERT label read "ULVERT" — the left orbit guide's end cap painted over the "C" (drawWalls ran after drawCulverts); drawCulverts now runs after drawWalls. Ticker's first item was clipped by the 4 px red left bar; ticker now tiles from x=8.
+- Shot 2 framing UNCHANGED (1.4x zoom at (640,200)): the top-bar countdown pill is NOT in frame — the progress note's claim was wrong (verified against build J's shot 2 from git, same framing); the shot label carries the "14s". Left as-is; the final 4-shot set is the parent's call.
+- VERIFICATION (all pass): bot 900 s ALL PASS (17 games, 87 balls, 48 drains, avg ball 16.7 s, ramp 14, target 317, bumper 147, sling 315, flipper shots 421, max chain 70, locks 13, festivals 2, culvert 47, rank-ups 3, max rank Harbour Master, auto-nudges 43, tilts 0, worst step 55 ms, no NaN/escape/hang). Reachability ALL PASS (Pier 15 / 0.18 per ball, Lighthouse 4 / 0.05, targets L 74 A 21 N 37 T 47 E 56 R 72 N 65, dock 11 / 0.13, culverts 25 / 0.30 and 13 / 0.15). Tunnel 4/4, dock 12/12, flipper-stuck, bounce, bumper, dragon, rollover-spinner ALL PASS. Playwright 1280x720 ALL PASS (0 console errors, 0 failed, 0 off-origin; real-mouse ball-hit minVy -651 rose 91 px; plunger drag launches; keys/mouse/touch/contextmenu pass). main.ts twice byte-identical (dossier 936,385 B); 0 rmSync; 0 network refs in game/.
+- vs build J: bot/reachability numbers sit inside the known run-to-run band (build J: 16.2-22.9 s avg ball, 36-49 drains; reachability Pier 17, Lighthouse 3, L 47, dock 14, culverts 28/15). Nothing got worse beyond noise — expected, since the sim is untouched.
+- Screenshots re-captured, all 1280x720, each <256 KiB (1-cover 169,000; 2-action 115,465; 3-skillshot 174,698; 4-end 116,638) + close-up 45,195 B. Read at full size and at 300 px: table visibly larger, gold frame reads, scores/TIDE legible at 300 px, Festival reads as the warm one, game-over + PLAY AGAIN legible. 300 px notes: the ball is a dot with a trail (as before); the skyline is small; the side gaps read as dark cabinet sides.
+- NOT pushed, NOT submitted, NO bundle/check/signing/payment — parent handles those. Version NOT bumped (stays 20261209j); step 2 worker bumps to 20261209k.
+
+## Phase D step 2 — coiled dragon tails (2026-12-10, build K; base c321c43)
+
+Renderer-only (renderer.js drawDragonTail rewritten; sim/ untouched except
+the ?v= cache-bust strings in import specifiers — no sim code line
+changed; no physics, TIDE, Festival, rank, scoring, Dragon Pearl,
+rollover or spinner rule touched; heads/antlers/whiskers/scales/pearls
+untouched; no aspect-ratio, slingshot, border or 3D change).
+- COIL: each dragon's tail now curls into a 1.25-turn spiral (looped
+  coil) at the inner foot of its hump, just past the ramp exit, on the
+  UPPER part of the ramp — Pier coil centred table (196,163), Lighthouse
+  (264,163), outer radius 10, rope tapering 7 -> 3 px, dark under-stroke
+  (3 px fatter, like the body) so the turns stay distinct, glow
+  (shadowBlur 8; 16 during Festival/Dragon Pearl), 4 scale arcs on the
+  outer turn (dark scale shade), and a larger accent tail fin (diamond,
+  10 px) at the spiral's inner tip along the end tangent. Mirrored wind
+  (Pier one way, Lighthouse the other). The spiral's outer end points
+  back up the body toward the peak, so the coil reads as the body's
+  continuation. The ball still exits exactly where it always did (it
+  draws over the coil as it leaves).
+- Clearances (measured, table coords): nearest target T ~34 px; nearest
+  rollover 3.3 px (Pier) / 1.8 px (Lighthouse) — rollovers paint after
+  the ramps, so even a touch would only put the marker over the coil's
+  edge; middle bumper ~61 px; pearl arc, mouths, peak tags, HUD all far.
+- First version REJECTED by the builder's own 3x crop: 1.5 turns + 7
+  scale arcs ringing the full outer turn read as a flower/rosette, not
+  a coil. Revised to 1.25 turns (groove shows playfield between loops)
+  + 4 widely spaced scale arcs + bigger fin. The 3x crop now reads as a
+  curled tail with a fin on both dragons (teal Pier / red-orange
+  Lighthouse); at 300 px the coils read as coloured curls with pale
+  fins at the end of each body — the spiral groove itself is lost at
+  that size, as expected for a ~30 px feature.
+- VERSION BUMP (step 1 did not bump): 20261209j -> 20261209k — all 18
+  ?v= imports (main.js, renderer.js, shots.js, sim.js, physics.js,
+  index.html) + ui.build + window.__build; title-screen stamp now
+  "BUILD 20261209K — PHASE D" (verified live in the browser + in a
+  title screenshot crop).
+- VERIFICATION (all pass): bot 900 s ALL PASS (13 games, 87 balls, 38
+  drains, avg ball 21.2 s, ramp 24, target 350, bumper 170, sling 307,
+  flipper shots 437, max chain 64, locks 28, festivals 6, culvert 53,
+  rank-ups 3, max rank Harbour Master, auto-nudges 44, tilts 0, rollover
+  78 / 11 bonuses, spinner 75, dragon triggers 2 / 0 catches, worst step
+  42 ms, no NaN/escape/hang). Reachability ALL PASS (Pier 15 / 0.18 per
+  ball, Lighthouse 4 / 0.05, targets L 74 A 21 N 37 T 47 E 56 R 72 N 65,
+  dock 11 / 0.13, culverts 25 / 0.30 and 13 / 0.15 — IDENTICAL to step 1,
+  same seeded run, sim untouched). Tunnel 4/4, dock 12/12,
+  flipper-stuck, bounce, bumper, dragon, rollover-spinner, serve-dist,
+  sling-drain (sling->drain 2 s 8.5%, in the known 7.1-10.0% noise band)
+  ALL PASS. Playwright 1280x720 ALL PASS (0 console errors, 0 failed,
+  0 off-origin; real-mouse ball-hit minVy -651 rose 91 px; plunger drag
+  launches; keys/mouse/touch/contextmenu pass). main.ts twice
+  byte-identical (dossier 935,976 B, sha e9ec78b4…); 0 rmSync; 0 network
+  refs in game/.
+- vs step 1 (c321c43): NOTHING got worse beyond bot noise — bot
+  aggregates sit inside the known band (step 1: 16.7 s avg ball / 48
+  drains / 2 festivals; this run: 21.2 s / 38 drains / 6 festivals;
+  build-J band: 16.2-22.9 s, 36-49 drains). Reachability identical.
+  Expected: the sim is untouched, only pixels changed.
+- Screenshots re-captured, all 1280x720, each <256 KiB (1-cover 168,770;
+  2-action 115,446; 3-skillshot 174,642; 4-end 116,638 byte-identical to
+  step 1 — the game-over panel covers the coils) + close-up 45,195 B
+  (unchanged). Read at full size and at 300 px + 3x coil crops: coils
+  clear of ramp mouths, targets, rollovers and HUD; dragons still read
+  as two distinct coloured bodies; Festival reads as the warm one;
+  game-over + PLAY AGAIN legible.
+- Honest notes: (1) at full-frame size the coils are small (~36 px
+  screen) — they read as curled tail-ends with fins, and only the 3x
+  crop shows the spiral winding clearly; (2) the ice fin reads almost
+  white (accent #d6f7ff) and can look like a pale shard at a glance,
+  though it is attached to the coil tip; (3) the Lighthouse ramp stays
+  the least-reached feature (4/900 s) — unchanged, render-only step.
+- NOT pushed, NOT submitted, NO bundle/check/signing/payment — parent
+  handles those. Step 3 (LANTERN triangles) is the sibling worker's
+  draft image, awaiting Tien's approval before any code change.
+
+## Phase D step 3 (2026-12-10) — LANTERN targets as two apex-up triangles (Tien-approved draft + 2 edits)
+
+Work: implement the approved draft (apex-up, mirror-symmetric about x=230),
+Tien's edit 1 (widen N–T / T–R gaps to ≥30 px) and edit 2 (separate the E
+apex from the right rollover). No rule change: still 7 targets, dock at 4,
+all 7 = BONUS +100,000, HUD 7 dots in L-A-N-T-E-R-N order. No step 4
+(obstacles) — that comes after this report. BUILD stamp stays 20261209K
+(no version bump until the very end, after step 4). Local HEAD before:
+d1d5ca7 (build K).
+
+### Final positions (sim px, r=13) + measured edge gaps
+- L apex (134,172), A (86,215), N (174,215), T (230,215) unchanged,
+  E apex (326,172), R (286,215), N (374,215).
+- EDIT 1: inner base targets moved outward 8 px each (N 182->174,
+  R 278->286). N–T and T–R centre gaps 56 px, EDGE GAPS 30.0 px each
+  (was 22 px vs the 20 px ball). A and right N unmoved, so the triangles
+  stay exact mirror images (A 86 <-> N 374, N 174 <-> R 286,
+  L 134 <-> E 326). Base width 88 (was 96); apex 4 px off base centre.
+  N/R to middle bumper now 33.8 px edge (was 27.5). Apex-to-base edge
+  gaps 38.4 (outer) / 32.7 (inner). Smallest gap anywhere is 30 px >
+  ball 20 px, so no wedge.
+- EDIT 2: right rollover moved (350,186) -> (364,176) (E apex untouched,
+  symmetry kept). E apex -> rollover clearance now 16.2 px edge
+  (was 5.8 px); rollover -> right N target 18.3 px edge. Sensor only;
+  rollover rules unchanged.
+- Verified programmatically from the live table data (not hand-measured).
+
+### The L problem (honest, headline finding)
+- After the move, reachability 900 s (seeded, bot 12345 / serve 777):
+  L 74 -> 3, A 21 -> 16, N 37 -> 32, T 47 -> 31, E 56 -> 30, R 72 -> 53,
+  N 65 -> 77. Total target hits 361 -> 242. L is STARVED on all three
+  serve seeds tried (777: 3, 1234: 1, 42: 4).
+- Root cause (measured, not guessed): the L apex sits in a dead zone —
+  no ball flow passes within 30 px of (134,172). The left-column fall
+  runs at x60-80, y185-230 (below the apex); serves fall down the RIGHT
+  side (0/200 serves cross y=172 at x111-157; E apex gets 54 serve-first
+  hits, L gets 0). With wall restitution 0.25 a rail bounce can never
+  send a falling ball upward, and gravity drops it ~170 px over the
+  76 px flight from the old rail to the apex.
+- Three apex-rail placements were A/B-tested on the seeded reachability
+  run and ALL measured ZERO effect (outputs identical except wall time):
+  (96,148)-(128,166) [drafted but never added — comment-only error,
+  caught by the identical re-run; its band is a dead zone anyway],
+  (74,152)-(120,168) [added; its start sits ~2 px from the Pier ramp
+  path — riding balls pass within 2.3 px but never collide, free balls
+  pass just left of it], (55,150)-(120,175) [added; starts in the flow
+  but CROSSES the Pier ramp path at ~(70,157) — would cut the dragon —
+  and still changed nothing]. Every route from the live flow to the apex
+  crosses the Pier ramp path. Feeding L needs a geometry decision (move
+  the apex / add a left serve feed), NOT a rail — left for Tien, NOT done
+  here. The old rail is KEPT: it now feeds A (removing it drops A 16->7,
+  locks 12->7, festivals 3->0 on the seeded run).
+- Consequence: the dock still opens (any 4) and Festival still works,
+  but less often — unseeded bot band (4 runs): locks 6-12 (K band 16-21),
+  festivals 0-2 (K band 3-4). Seeded reachability: locks 12 (K 11),
+  festivals 3 (K 3). The all-7 BONUS is nearly unreachable for the bot
+  while L sits at ~0-4/900 s.
+
+### Lighthouse (the hard requirement)
+- NOT worse: Lighthouse 4/900 s seeded (K 4, submitted H 3); across
+  serve seeds 4 / 6 / 5. Pier 14 (K 15, H 17). Dock 12 locks (K 11,
+  H 14). Culverts 11/20 (K 25/13, H 28/15) — total 31 vs 38/43, left
+  down / right up, within the observed seed swing.
+
+### Per-lane / serve (seeded 900 s, seed 777 unless noted)
+- Per-letter: L 3, A 16, N 32, T 31, E 30, R 53, N 77 (K: 74/21/37/47/
+  56/72/65; H: 47/24/46/48/58/74/64).
+- Per-lane: Pier 14, Lighthouse 4, dock 12, culverts L 11 / R 20.
+- Serve (200 launches, seed 777): first feature N#6 131 (65.5%, same),
+  E#4 54 (was 33 — serves now hit the E apex first), R#5 0 (was 31),
+  T#3 0 (was 5), bumper 14 (new); first sink drain 186 (was 175),
+  right culvert 10 (was 15), left culvert 3 (was 9). Landing x at y=500
+  unchanged (median 296, min 157, max 304).
+- Rollover (seeded probe): lights 10/10/41 (K 14/17/36) — the MOVED
+  rollover 3 went UP 36->41; the total drop (hits 73->64, bonuses 6->3)
+  is rollovers 1-2, i.e. less upper-table traffic, not the move.
+
+### Stuck counts
+- Bot 900 s (4 unseeded runs): auto-nudges 41-49 (K band 33-43 across
+  its 4 runs — same order, no wedge/stuck regression), tilts 0, no NaN,
+  no escaped ball, worst step 56 ms. No wedge events observed; the
+  smallest target gap is 30 px > the 20 px ball.
+
+### DOCK / Festival / Rally / Dragon Pearl
+- DOCK, Festival, Rally, Dragon Pearl all still work: dock.test 12/12,
+  dragon.test ALL PASS, reachability locks 12 / festivals 3, bot
+  festivals 0-2/run, rank-ups 3, max rank Harbour Master (3) every run.
+  Dragon Pearl triggers 0-1/run in the bot (K band 1-2) — rare as
+  before, not a regression signal on its own.
+
+### Ticker check (explicit)
+- NOT covered. In all 4 screenshots the ticker is its own band at the
+  very bottom (y~700-720), below the gold table frame (table bottom /
+  DRAIN at y~680). It never paints over the table bottom or drain area.
+  Shot 4's PLAY AGAIN button and DRAIN label are fully visible above it.
+
+### Tests — two stale assumptions fixed (not game bugs)
+- tunnel C and bumper FAILED deterministically 5/5 after the move,
+  passed 5/5 on baseline K. Both are test setups that assumed the old
+  row geometry: (a) tunnel C's ball legitimately drains via the
+  flippers within 2 s now (moved R bounces it via the right bumper and
+  sling to the drain; 8 probed starts all drain in 289-448 steps, none
+  enters the lane) — the test now asserts the gate's real invariant
+  continuously (never enters the lane band x>408, y 170-560) and no
+  longer asserts "must not drain". (b) bumper's drop-onto-left-bumper
+  setup: before, A (134,215) sat directly above the bumper and capped
+  the rebound; now the second rebound reaches N (174,215) and that
+  target hit legitimately feeds the chain — the test now reads
+  chain/mult/score at the FIRST bumper hit (chain 0->0, mult x1->x1,
+  first hit pays exactly the flat 1,000) instead of at the end of the
+  window. The game behaviour (bumper pays flat, never feeds the chain;
+  target hits feed it) is unchanged and correct.
+- Full suite after the fixes: tunnel 4/4, dock 12/12, flipper-stuck 4/4,
+  bounce 2/2, bumper 4/4, dragon ALL PASS, rollover-spinner ALL PASS,
+  sling-drain (sling->drain 2 s 5.9%, flipper control 8.5%),
+  serve-dist, bot ALL PASS, reachability ALL PASS. Repeated x3 stable.
+
+### Playwright + screenshots (read at full size + 300 px + 3x crops)
+- Capture ALL PASS: 0 console errors, 0 failed requests, 0 off-origin;
+  real-mouse ball-hit, keys/mouse/touch/contextmenu/plunger all pass.
+- 4 shots 1280x720, <256 KiB (1-cover 168,797; 2-action 115,458;
+  3-skillshot 174,663; 4-end 116,638) + close-up 45,195 B. Triangles
+  read clearly at full size (L-A-N / T / E-R-N, apexes up, lit vs unlit
+  distinct); E apex and the moved rollover dot are visibly separated in
+  the 3x crop; letters legible at full size; at 300 px the triangles
+  read as two dot-clusters with apexes up (letters themselves read as
+  dots, same as the old row). Shot 2 Dragon Pearl close-up (pearl + arc
+  + 14 s countdown), shot 3 Festival 3 balls x2 TIDE x5, shot 4 game
+  over 812,000 HARBOUR MASTER YOU #1 + original table, PLAY AGAIN
+  clear, ramp tags not covered.
+- main.ts twice byte-identical (exit 0 both, dossier 935,992 B, under
+  cap); 0 rmSync in main.ts; 0 network refs in game/.
+
+### 3 biggest weaknesses (honest)
+1. Target L is nearly unreachable (1-4/900 s across seeds) — the
+   all-7 BONUS is near-impossible for the bot, and Festival fires less
+   often (locks 6-12/run vs 16-21). Needs a geometry decision from Tien.
+2. Total target hits fell a third (361 -> 242 seeded) — E/R/T also
+   dropped as the serve funnel shifted onto the E apex and N#6.
+3. The A target now sits on the Pier dragon body's edge (gold circle on
+   teal, legible but overlapping the dragon's flank); the old deflector
+   rail still floats visibly in the left column, now feeding A.
+- NOT pushed, NOT submitted, NO bundle/check/signing/payment — parent
+  handles those. Step 4 (obstacles) NOT started.
+
+## Phase D step 3 L-fix — ONE geometry attempt, then REVERT to the row (2026-12-10)
+
+Tien chose option (b): move the L apex toward the left flow / widen the
+left triangle, one attempt, max ~90 min; push A off the Pier dragon
+body's edge; do NOT move E; accept slight asymmetry. Success: L >= ~15,
+total >= ~330, locks >= 14, festivals >= 3, Lighthouse >= 4, no extra
+stuck. If not met: revert to build K's single-row layout and drop the
+triangles. No step 4, no left-serve, no version bump (stays 20261209K).
+
+### Probe first (measured, not guessed)
+- New headless probe (/tmp/probe-flow2.mjs, segment-based — probe 1's
+  post-step sampling missed target hits because the sim pushes the ball
+  out of a hit target's circle in the same step; the segment method
+  tests the ball's step segment against each candidate circle):
+  900 s bot, same policy/seeds as reachability. Upper-left y140-200,
+  x30-165 is DEAD: 1-4 passes per 5px candidate cell in 900 s. The only
+  dense flow is the Pier-exit -> middle-bumper rebound corridor x170-200
+  (15-50 passes), already occupied by N (174,215) and blocked above by
+  rollover (186,188). The left-column fall x60-80 is thin (3-7/cell)
+  and sits on the deflector rail + the Pier dragon body (body band ~30
+  sim px wide on the path), so no apex can sit in it without overlapping
+  the rail/body. Side findings: a ball can rest balanced on target A
+  (77,194) for ~3.5 s until the auto-nudge (that rest re-triggers A
+  every 0.25 s, so A's 16 hits are partly ONE resting ball, not 16
+  passes); the (65,220) "162 passes" spike in probe 1 was that resting
+  ball's jitter, not flow.
+- Step-3 baselines re-measured on all 3 seeds (reachability 900 s):
+  777: L 3 A 16 N 32 T 31 E 30 R 53 N 77 total 242, Pier 14 Light 4,
+  dock 12, locks 12, fest 3. 1234: L 1 A 5 N 35 T 26 E 31 R 43 N 86
+  total 227, Pier 15 Light 6, dock 9, locks 9, fest 1. 42: L 4 A 19
+  N 33 T 28 E 30 R 50 N 87 total 251, Pier 13 Light 5, dock 11,
+  locks 11, fest 2.
+
+### The attempt (ONE implementation, table.js targets only)
+- L (134,172) -> (125,168): as far left toward the flow as a valid apex
+  allows (49.3 px from A, edge gap 23.3 > ball 20; 67.9 from N; 64.2
+  from the nearest rollover; 56 px clear of the Pier ramp path).
+  A (86,215) -> (110,215): off the dragon body's edge (path at y215 is
+  x~74, body dark edge ~92, A's left edge now 97, clear by 5 px).
+  N stays (174,215): keeps the corridor feed; N-T / T-R edge gaps stay
+  30 px. T, E, R, right N unchanged; rail, rollovers, ramps, bumpers,
+  dock, culverts, tails untouched.
+- MEASURED (reachability 900 s, 3 seeds) — FAILED on every criterion
+  except Lighthouse:
+  777: L 2 A 4 N 36 T 40 E 30 R 53 N 75 total 240, Pier 16 Light 5,
+  dock 7, locks 7, fest 0. 1234: L 4 A 7 N 40 T 34 E 31 R 48 N 92
+  total 256, Pier 15 Light 6, dock 11, locks 11, fest 2. 42: L 7 A 9
+  N 44 T 32 E 32 R 46 N 88 total 258, Pier 15 Light 5, dock 12,
+  locks 12, fest 1.
+  L 2/4/7 (need >= ~15); total 240/256/258 (need >= ~330); locks
+  7/11/12 (need >= 14); festivals 0/2/1 (need >= 3); Lighthouse 5/6/5
+  (PASS). Moving A right cost its rail feed (16->4 on seed 777, 19->9
+  on 42) and seed-777 locks fell 12->7. The probe was right: no valid
+  apex-up placement can feed L — the flow simply is not there.
+
+### REVERT — triangles dropped, single row restored
+- Targets restored EXACTLY from `git show d1d5ca7:game/src/sim/table.js`:
+  L(86,215) A(134,215) N(182,215) T(230,215) E(278,215) R(326,215)
+  N(374,215), spacing 48, edge gap 22 px. Rollovers restored to
+  (186,188) (275,186) (350,186). The rail feeds L at (86,215) again,
+  as designed. Zero non-comment code lines differ vs d1d5ca7 table.js
+  (the step-3 rail-trial record block stays as history). Do NOT
+  re-triangulate without new flow evidence.
+- MEASURED (reachability 900 s, 3 seeds) — row restored, healthy:
+  777: L 74 A 21 N 37 T 47 E 56 R 72 N 65 total 372, Pier 15 Light 4,
+  dock 11, culverts 25/13, locks 11, fest 1. 1234: L 23 A 22 N 40 T 44
+  E 64 R 91 N 83 total 367, Pier 13 Light 4, dock 15, culverts 31/21,
+  locks 15, fest 2. 42: L 3 A 25 N 37 T 56 E 76 R 82 N 66 total 345,
+  Pier 11 Light 6, dock 12, culverts 22/27, locks 12, fest 3.
+  Seed-777 per-letter numbers are IDENTICAL to the build-K baseline
+  (L 74 A 21 N 37 T 47 E 56 R 72 N 65); totals 345-372 all clear ~330.
+  (L itself is chaotic across seeds in the row too — 74/23/3 — the
+  orbit-drop route appears or not; the row's strength is the total,
+  not any one seed's L.) Unseeded bot 900 s: 15 games, 74 balls,
+  42 drains, avg ball 19.4 s, locks 16, festivals 4, culvert 41,
+  auto-nudges 41, tilts 0 — inside the build-K band (locks 16-21,
+  festivals 3-4, nudges 33-43).
+- Full suite ALL PASS: tunnel 4/4, dock 12/12, flipper-stuck 4/4,
+  bounce 2/2, bumper 4/4, dragon ALL PASS, rollover-spinner ALL PASS,
+  reachability ALL PASS, serve-dist exit 0, sling-drain exit 0
+  (sling->drain 2 s 8.5%, flipper control 10.9%), bot ALL PASS. The
+  step-3 test fixes (tunnel C gate invariant, bumper first-hit read)
+  were KEPT — they are valid under both geometries.
+
+### Shot 2 re-framed to FULL TABLE (Tien, separate instruction)
+- capture.mjs only: the 1.4x close-up zoom for 2-action.jpg is removed;
+  shot 2 is now framed 1280x720 exactly like shots 1, 3, 4 (full table
+  + side panels) so the contact sheet reads as one consistent set.
+  Staging in shots.js unchanged (Dragon Pearl, ball on the raised right
+  flipper). The mode still reads in the full frame: "DRAGON PEARL 14s"
+  pill (top bar), dot-matrix "DRAGON PEARL — SHOOT LIGHTHOUSE — 14s",
+  both dragons glowing, pearl r 13 + white ring + pulsing gold arc
+  (verified in a 2x crop: pearl is a distinct bright dot just below
+  the middle bumper, arc mouth-to-mouth through it), DRAGON row
+  "PEARL 14s — SHOOT LIGHTHOUSE" (Pier pip filled). At 300 px the mode
+  reads through pill + glowing dragons + pearl dot, as build I's
+  full-table shot 2 did. The repo-root steel-ball close-up (4x zoom of
+  the same ?shot=2 state) is unchanged.
+- Capture ALL PASS (Playwright 1280x720): 0 console errors, 0 failed
+  requests, 0 off-origin; real-mouse ball-hit minVy -651, rose 91 px;
+  keys/mouse/touch/contextmenu/plunger all pass. 4 shots 1280x720,
+  each <256 KiB: 1-cover 168,770; 2-action 175,209 (was 115,458
+  close-up); 3-skillshot 174,642; 4-end 116,638 + close-up 45,195 B
+  (byte-identical to before). All 4 read at full size + 300 px + 2x
+  pearl crop against the QA checklist: end-state shot present, ball
+  legible (steel + glow + trail; a dot with trail at 300 px, as
+  before), distinct compositions, no banner covers a key element,
+  score/TIDE/GAME OVER legible at 300 px, labels name real features.
+- Layout image: ~/workspace/makefun/row-layout-revert.png (1000x1180,
+  schematic of the reverted row with coordinates, spacing, clearances,
+  per-seed numbers).
+- main.ts twice byte-identical (exit 0 both, dossier 1,015,615 B,
+  under cap); 0 rmSync in main.ts; 0 network refs in game/. Version
+  stays 20261209K (no bump). No step 4, no left-serve, no orbs/BTC,
+  no aspect/slingshot/border/dragon-head/3D changes.
+- NOT pushed, NOT submitted, NO bundle/check/signing/payment — parent
+  handles those. Step 4 (obstacles) NOT started — needs Tien's call on
+  whether the reverted row build is the round-3 submission base.

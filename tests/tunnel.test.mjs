@@ -72,15 +72,24 @@ check('fast ball vs raised flipper (1100 px/s) does not tunnel', () => {
 });
 
 // C: the one-way plunger gate blocks a playfield ball from falling into the lane.
+// The gate's invariant is that the ball NEVER enters the lane band
+// (x > 408, y 170-560, behind the divider) — checked continuously, not
+// just at the end. (Phase D step 3, 2026-12-10: the ball now legitimately
+// drains through the flippers inside the 2 s window — the moved R target
+// (286,215) bounces it via the right bumper and sling to the drain — so
+// "must not drain" is no longer asserted; a drain is normal play, not a
+// gate failure. Every probed start in this region drains in 289-448
+// steps and none enters the lane.)
 check('one-way gate blocks playfield ball from the plunger lane', () => {
   const { game, ball } = freshPlaying();
   ball.x = 398; ball.y = 110; ball.vx = 60; ball.vy = 120;
+  let enteredLane = false;
   for (let i = 0; i < 480; i++) {
     stepGame(game, {}, STEP);
-    if (game.balls.length === 0) break;
+    if (game.balls.length === 0) break; // drained via the flippers: legitimate, see note above
+    if (ball.x > 408 && ball.y > 170 && ball.y < 560) enteredLane = true;
   }
-  assert.ok(game.balls.length === 1, 'ball drained unexpectedly');
-  assert.ok(ball.x < 406, `ball entered the plunger lane: x=${ball.x.toFixed(1)}`);
+  assert.ok(!enteredLane, 'ball entered the plunger lane through the gate');
 });
 
 // D: a ball launched up the plunger lane at full power passes the gate.

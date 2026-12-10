@@ -5,15 +5,30 @@
 // The renderer only reads the simulation state; it never mutates it, so a
 // future 3D renderer can read the same state. In frozen (screenshot) mode
 // every animation uses a fixed time so captures are deterministic.
-import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261209h';
+import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261209m';
 
 const W = 1280;
 const H = 720;
-const TOP_H = 56;
-const TICKER_H = 44;
-const TABLE_SCALE = 620 / 600;
-const TABLE_OX = (W - 460 * TABLE_SCALE) / 2;
-const TABLE_OY = TOP_H;
+const TOP_H = 48;
+const TICKER_H = 36;
+// Table draw transform (renderer only — the sim stays 460x600). A uniform
+// scale cannot reach the Phase D target width: 560 px wide at a uniform
+// scale needs 730 px of height, but the frame only has 636 px between the
+// top bar and the ticker. So the draw layer is stretched wider than tall:
+// sx = 560/460 (table 560 px wide on screen), sy = 636/600 (table 636 px
+// tall, y 46..682). The ~15% horizontal stretch is the price of the wider
+// table; circles become mild ellipses, except the ball, which is
+// counter-scaled back to a true circle (drawBalls / drawDock). TABLE_OY
+// tucks 2 px under the top bar's bottom rule so the gold frame's bottom
+// edge clears the ticker.
+const TABLE_SX = 560 / 460;
+const TABLE_SY = 636 / 600;
+const TABLE_OX = (W - 460 * TABLE_SX) / 2;
+const TABLE_OY = TOP_H - 2;
+const BALL_DRAW_SCALE = Math.sqrt(TABLE_SX * TABLE_SY);
+const PANEL_W = 215;
+const LEFT_X = 12;
+const RIGHT_X = W - 12 - PANEL_W;
 
 const C = {
   bg: '#070d1f',
@@ -26,7 +41,7 @@ const C = {
   teal: '#2ec4b6',
   text: '#e8eef7',
   dim: '#8fa8c8',
-  playA: '#16406b',
+  playA: '#1a4a7d',
   // Bottom of the playfield gradient. Close to the mid-table tone, not
   // much darker: the drain/apron below the flippers must read as the same
   // table body, not as a separate darker slab pasted on.
@@ -66,10 +81,61 @@ export function drawFrame(ctx, game, ui) {
   drawTopBar(ctx, game);
   drawLeftPanel(ctx, game, t, ui.frozen);
   drawRightPanel(ctx, game, t);
+  // Faint lantern strings in the dark gaps flanking the table (item 1):
+  // the ~133 px bands between each panel and the table edge read as dead
+  // space. A quiet vertical string of small lanterns + two cloud scrolls
+  // per gap fills them without competing with the HUD or the table.
+  drawGapDecor(ctx, t, ui.frozen);
   drawTable(ctx, game, t, ui);
   drawTicker(ctx, game, t, ui.frozen);
   if (ui.shotLabel) drawShotLabel(ctx, ui.shotLabel);
   drawOverlays(ctx, game, t, ui);
+}
+
+// Side-gap decoration (item 1): one vertical lantern string per gap,
+// centred in the band between the panel edge and the table frame
+// (left gap x 227-360, centre 293; right gap x 920-1053, centre 986),
+// plus a faint xiangyun scroll near the top and bottom of each gap.
+// Deliberately faint (alpha 0.2-0.55, small dots): the gaps must stop
+// reading as empty dead space, not become a second playfield. Static in
+// frozen mode (fixed phases), gently pulsing live.
+function drawGapDecor(ctx, t, frozen) {
+  for (const cx of [293, 986]) {
+    // The string itself.
+    ctx.strokeStyle = 'rgba(255, 179, 71, 0.22)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx, 70);
+    ctx.lineTo(cx, 680);
+    ctx.stroke();
+    // Lantern dots hanging on the string, alternating gold/teal.
+    for (let i = 0; i < 11; i++) {
+      const y = 92 + i * 55;
+      const gold = i % 2 === 0;
+      const pulse = frozen ? 0.5 : 0.5 + 0.5 * Math.sin(t * 2 + i * 0.9 + cx);
+      ctx.save();
+      ctx.shadowColor = gold ? '#ffb347' : '#2ec4b6';
+      ctx.shadowBlur = 6 + 4 * pulse;
+      ctx.globalAlpha = 0.45 + 0.2 * pulse;
+      ctx.beginPath();
+      ctx.arc(cx, y, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = gold ? '#ffb347' : '#2ec4b6';
+      ctx.fill();
+      ctx.restore();
+      // Tiny hanger line from the string to the lantern.
+      ctx.strokeStyle = 'rgba(255, 179, 71, 0.3)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, y - 5.5);
+      ctx.lineTo(cx, y - 9);
+      ctx.stroke();
+    }
+    // Faint cloud scrolls, top and bottom of the gap. The bottom one
+    // sits at y 666: the ticker band starts at y 684, so nothing may
+    // hang below ~672.
+    cloudScroll(ctx, cx, 56, 1.1, 'rgba(159, 224, 226, 0.20)');
+    cloudScroll(ctx, cx, 666, 1.1, 'rgba(255, 207, 125, 0.20)');
+  }
 }
 
 // Polished steel ball: a bright specular near-white offset top-left, mid
@@ -133,115 +199,156 @@ function drawTopBar(ctx, game) {
   wash.addColorStop(1, 'rgba(228, 87, 46, 0.16)');
   ctx.fillStyle = wash;
   ctx.fillRect(0, 0, W, TOP_H);
+  // Festival warmth (item 3): the whole top bar glows warm gold while
+  // the Festival runs, so the mode reads in the HUD as well as on the
+  // table — the bar is part of the frame a thumbnail viewer sees first.
+  if (game.rules.festival) {
+    ctx.fillStyle = 'rgba(255, 170, 60, 0.14)';
+    ctx.fillRect(0, 0, W, TOP_H);
+  }
   ctx.fillStyle = C.line;
   ctx.fillRect(0, TOP_H - 2, W, 2);
-  ctx.font = '800 26px system-ui, sans-serif';
+  ctx.font = '800 23px system-ui, sans-serif';
   ctx.fillStyle = C.gold;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('LANTERN HARBOUR', 16, 36);
+  ctx.fillText('LANTERN HARBOUR', 16, 31);
   const titleW = ctx.measureText('LANTERN HARBOUR').width;
-  text(ctx, 'PINBALL', 16 + titleW + 12, 36, '700 15px system-ui, sans-serif', C.dim);
-  // Score, centred.
-  text(ctx, 'SCORE', 640, 22, '700 12px system-ui, sans-serif', C.dim, 'center');
-  text(ctx, fmt(game.rules.score), 640, 48, '800 28px system-ui, sans-serif', C.text, 'center');
+  text(ctx, 'PINBALL', 16 + titleW + 10, 31, '700 14px system-ui, sans-serif', C.dim);
+  // Score, centred — large (28 px) so it reads at thumbnail size.
+  text(ctx, 'SCORE', 640, 17, '700 11px system-ui, sans-serif', C.dim, 'center');
+  text(ctx, fmt(game.rules.score), 640, 44, '800 28px system-ui, sans-serif', C.text, 'center');
   // TIDE multiplier, big.
   const mult = game.rules.mult;
   ctx.fillStyle = mult >= 3 ? C.red : C.amber;
-  rr(ctx, 1000, 8, 130, 40, 8);
+  rr(ctx, 1000, 6, 130, 32, 8);
   ctx.fill();
-  text(ctx, `TIDE x${mult}`, 1065, 37, '800 24px system-ui, sans-serif', '#1a1206', 'center');
+  text(ctx, `TIDE x${mult}`, 1065, 30, '800 22px system-ui, sans-serif', '#1a1206', 'center');
   // Harbour rank, with a progress bar to the next rank — the visible
   // progression, so a screenshot viewer sees the journey at once.
   const rank = game.rules.rank;
   const prog = rankProgress(game.rules.score);
   ctx.fillStyle = C.panel2;
-  rr(ctx, 770, 8, 200, 40, 8);
+  rr(ctx, 770, 6, 200, 32, 8);
   ctx.fill();
   ctx.strokeStyle = C.line;
   ctx.lineWidth = 1;
   ctx.stroke();
-  text(ctx, `RANK: ${RANKS[rank].name}`, 870, 27, '800 13px system-ui, sans-serif', C.gold, 'center');
+  text(ctx, `RANK: ${RANKS[rank].name}`, 870, 21, '800 13px system-ui, sans-serif', C.gold, 'center');
   ctx.fillStyle = '#1c2c47';
-  rr(ctx, 778, 34, 184, 6, 3);
+  rr(ctx, 778, 26, 184, 5, 2);
   ctx.fill();
   if (prog > 0) {
     ctx.fillStyle = C.teal;
-    rr(ctx, 778, 34, Math.max(6, 184 * prog), 6, 3);
+    rr(ctx, 778, 26, Math.max(6, 184 * prog), 5, 2);
     ctx.fill();
   }
-  text(ctx, rank >= RANKS.length - 1 ? 'TOP RANK' : `NEXT: ${RANKS[rank + 1].name}`, 870, 52, '700 9px system-ui, sans-serif', C.dim, 'center');
+  text(ctx, rank >= RANKS.length - 1 ? 'TOP RANK' : `NEXT: ${RANKS[rank + 1].name}`, 870, 45, '700 10px system-ui, sans-serif', C.dim, 'center');
+  // Dragon Pearl countdown: a gold pill between the title and the score
+  // (x 365-530 — clear of the title, which ends ~295, and the centred
+  // score, which starts ~585). Only while the mode runs; the seconds
+  // count down live, so the player always sees the window closing.
+  if (game.rules.dragon.active) {
+    const secs = Math.max(0, Math.ceil(game.rules.dragon.until - game.rules.time));
+    ctx.fillStyle = C.gold;
+    rr(ctx, 365, 6, 165, 32, 8);
+    ctx.fill();
+    text(ctx, `DRAGON PEARL ${secs}s`, 447, 28, '800 14px system-ui, sans-serif', '#1a1206', 'center');
+  }
   // Balls left as small lantern dots.
   for (let i = 0; i < 3; i++) {
-    const x = 1160 + i * 30;
+    const x = 1160 + i * 28;
     ctx.beginPath();
-    ctx.arc(x, 28, 10, 0, Math.PI * 2);
+    ctx.arc(x, 22, 9, 0, Math.PI * 2);
     ctx.fillStyle = i < game.rules.ballsLeft ? C.gold : '#2a3a55';
     ctx.fill();
     ctx.strokeStyle = '#0a1428';
     ctx.lineWidth = 2;
     ctx.stroke();
   }
-  text(ctx, 'BALLS', 1145, 52, '700 10px system-ui, sans-serif', C.dim, 'center');
+  text(ctx, 'BALLS', 1188, 44, '700 10px system-ui, sans-serif', C.dim, 'center');
 }
 
-function card(ctx, x, y, w, h, title, lines) {
+function card(ctx, x, y, w, h, title, lines, fontPx, lh) {
+  // Body text is 15 px (item 1): the guide cards must read at thumbnail
+  // size, not just at full size. Line height 22 px to match.
+  const fp = fontPx || 15;
+  const lineH = lh || 22;
   ctx.fillStyle = C.panel;
   rr(ctx, x, y, w, h, 10);
   ctx.fill();
   ctx.strokeStyle = C.line;
   ctx.lineWidth = 1;
   ctx.stroke();
-  text(ctx, title, x + 14, y + 24, '800 13px system-ui, sans-serif', C.gold);
-  ctx.font = '400 13px/1.5 system-ui, sans-serif';
+  text(ctx, title, x + 12, y + 22, '800 13px system-ui, sans-serif', C.gold);
+  ctx.font = `400 ${fp}px system-ui, sans-serif`;
   ctx.fillStyle = C.text;
-  let yy = y + 44;
+  let yy = y + 42;
   for (const ln of lines) {
-    ctx.fillText(ln, x + 14, yy);
-    yy += 19;
+    ctx.fillText(ln, x + 12, yy);
+    yy += lineH;
   }
 }
 
+// Card height for n lines: title block (42) + lines + 12 bottom padding.
+function cardH(n, lh) {
+  return 54 + (n - 1) * (lh || 19);
+}
+
 function drawLeftPanel(ctx, game, t, frozen) {
-  const x = 12;
-  const w = 378;
-  card(ctx, x, 68, w, 126, 'TIDE CHAIN — THE SHAPING RULE', [
-    'Target hits, ramp entries and',
-    'intentional flipper shots build',
-    'the chain: x1 → x2 → x3 → x5.',
-    'Bumpers and slingshots do NOT.',
-    'Chain fades after 6 s with no hit.',
+  // Narrow compact panel (215 px): short guide lines only, stacked with
+  // a running y cursor. Body text is 15 px (item 1), so the cards are
+  // taller than before: 142 + 98 + 120 + 134 + gaps = 524, the stack
+  // ends at y 592 and the skyline below it is 92 px tall (its lighthouse
+  // and water are sized for that height — see drawSkyline).
+  const x = LEFT_X;
+  const w = PANEL_W;
+  let y = 68;
+  card(ctx, x, y, w, cardH(5, 22), 'TIDE CHAIN', [
+    'Targets, ramps, flipper',
+    'shots build the chain',
+    'x1 → x2 → x3 → x5.',
+    'Bumpers/slingshots: NO.',
+    'Fades after 6 s, no hit.',
   ]);
-  card(ctx, x, 204, w, 88, 'LANTERNS — L A N T E R N', [
-    'Light 4 to open the DOCK —',
-    'lock 3 balls there for FESTIVAL.',
-    'All 7 lit = BONUS +100,000.',
+  y += cardH(5, 22) + 10;
+  card(ctx, x, y, w, cardH(3, 22), 'LANTERNS', [
+    'Light 4 to open DOCK.',
+    'Lock 3 balls: FESTIVAL.',
+    'All 7 lit: +100,000.',
   ]);
-  card(ctx, x, 302, w, 107, 'RAMPS + CULVERT', [
-    'PIER RAMP — left, teal. 25,000.',
-    'LIGHTHOUSE RAMP — right, red. 25,000.',
-    'Two in a row re-light KICKBACK.',
-    'CULVERT — in one side, out the other. 15,000.',
+  y += cardH(3, 22) + 10;
+  card(ctx, x, y, w, cardH(4, 22), 'RAMPS + CULVERT', [
+    'PIER (teal) — 25,000.',
+    'LIGHTHOUSE (red) 25,000.',
+    '2 in a row: KICKBACK.',
+    'CULVERT: in, out. 15,000.',
   ]);
-  card(ctx, x, 419, w, 88, 'CONTROLS', [
-    'Z / Shift — left flipper · / . / Shift — right',
-    'Mouse: left/right click = flippers · touch a half',
-    'SPACE — plunger · N / arrows — nudge · P — pause',
-  ]);
-  drawSkyline(ctx, x, 517, w, 147, t, frozen, game.rules.festival);
+  y += cardH(4, 22) + 10;
+  card(ctx, x, y, w, cardH(5, 20), 'CONTROLS', [
+    'Z / Shift: left flipper',
+    '/ . Shift: right flipper',
+    'Click = flippers',
+    'SPACE: plunger · N: nudge',
+    'P pause · M mute',
+  ], 15, 20);
+  y += cardH(5, 20) + 10;
+  drawSkyline(ctx, x, y, w, 684 - y, t, frozen, game.rules.festival);
 }
 
 function drawSkyline(ctx, x, y, w, h, t, frozen, festival) {
+  // Narrow-panel skyline (215 px wide): the same harbour scene as the
+  // wide version, laid out with positions as fractions of w so nothing
+  // overflows the panel. Sky ~52 px, water below, lighthouse left,
+  // moon right, one boat.
   ctx.fillStyle = C.panel;
   rr(ctx, x, y, w, h, 10);
   ctx.fill();
   ctx.strokeStyle = C.line;
   ctx.stroke();
   // Night sky, split like the twin dragons: cool ice on the left (Pier),
-  // warm ember on the right (Lighthouse). The gradient is the sky
-  // itself, so the whole panel reads as one harbour under two dragons.
-  // During the Festival the whole sky warms up golden, like lantern
-  // light over the harbour.
+  // warm ember on the right (Lighthouse). During the Festival the whole
+  // sky warms up golden, like lantern light over the harbour.
   const sky = ctx.createLinearGradient(x, 0, x + w, 0);
   if (festival) {
     sky.addColorStop(0, '#1c2a44');
@@ -252,81 +359,84 @@ function drawSkyline(ctx, x, y, w, h, t, frozen, festival) {
     sky.addColorStop(0.5, '#0d1730');
     sky.addColorStop(1, '#2a1608');
   }
+  const skyH = 52;
   ctx.fillStyle = sky;
-  ctx.fillRect(x + 2, y + 2, w - 4, h - 90);
-  // Stars, more of them, and a few soft clouds.
+  ctx.fillRect(x + 2, y + 2, w - 4, skyH);
+  // Stars.
   ctx.fillStyle = '#cfe0ff';
-  const stars = [[30, 20], [90, 12], [150, 26], [210, 14], [260, 30], [320, 16], [350, 34], [180, 40], [60, 44], [120, 8], [240, 44], [300, 42]];
-  for (const [sx, sy] of stars) {
-    ctx.fillRect(x + sx, y + sy, 2, 2);
+  const stars = [[0.12, 12], [0.32, 8], [0.5, 16], [0.68, 10], [0.9, 18], [0.22, 30], [0.58, 32], [0.78, 38]];
+  for (const [fx, sy] of stars) {
+    ctx.fillRect(x + fx * w, y + sy, 2, 2);
   }
-  // Xiangyun (auspicious cloud) scrolls in the sky — the Eastern motif,
-  // cool ice-teal on the Pier side, warm gold on the Lighthouse side —
-  // replacing the plain soft cloud ellipses. Big enough to read as cloud
-  // scrolls, faint enough to stay behind the lighthouse and buildings.
-  cloudScroll(ctx, x + 70, y + 34, 2, 'rgba(159, 224, 226, 0.55)');
-  cloudScroll(ctx, x + 200, y + 22, 2, 'rgba(159, 224, 226, 0.45)');
-  cloudScroll(ctx, x + 285, y + 48, 2, 'rgba(255, 207, 125, 0.55)');
+  // Xiangyun (auspicious cloud) scrolls in the sky — cool ice-teal on the
+  // Pier side, warm gold on the Lighthouse side.
+  cloudScroll(ctx, x + 0.3 * w, y + 24, 1.4, 'rgba(159, 224, 226, 0.55)');
+  cloudScroll(ctx, x + 0.62 * w, y + 16, 1.4, 'rgba(255, 207, 125, 0.55)');
   // Moon. During the Festival it burns warmer, with a golden halo.
+  const mx = x + 0.85 * w;
+  const my = y + 22;
   if (festival) {
-    const mg = ctx.createRadialGradient(x + 320, y + 30, 4, x + 320, y + 30, 44);
+    const mg = ctx.createRadialGradient(mx, my, 4, mx, my, 34);
     mg.addColorStop(0, 'rgba(255, 210, 110, 0.5)');
     mg.addColorStop(1, 'rgba(255, 210, 110, 0)');
     ctx.fillStyle = mg;
     ctx.beginPath();
-    ctx.arc(x + 320, y + 30, 44, 0, Math.PI * 2);
+    ctx.arc(mx, my, 34, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.fillStyle = '#f4e9c8';
   ctx.beginPath();
-  ctx.arc(x + 320, y + 30, 16, 0, Math.PI * 2);
+  ctx.arc(mx, my, 11, 0, Math.PI * 2);
   ctx.fill();
-  // Lighthouse with a slow beam (fixed when frozen).
-  const lx = x + 52;
-  const baseY = y + h - 62;
+  // Lighthouse with a slow beam (fixed when frozen). The tower is 40 px
+  // tall and the water band 40 px: the skyline is 92 px tall now (the
+  // 15 px card text pushed the cards taller), so a 44 px tower would
+  // poke out of the panel top.
+  const lx = x + 0.2 * w;
+  const baseY = y + h - 40;
   ctx.fillStyle = '#dfe8f2';
   ctx.beginPath();
-  ctx.moveTo(lx - 12, baseY);
-  ctx.lineTo(lx - 7, baseY - 62);
-  ctx.lineTo(lx + 7, baseY - 62);
-  ctx.lineTo(lx + 12, baseY);
+  ctx.moveTo(lx - 9, baseY);
+  ctx.lineTo(lx - 5, baseY - 40);
+  ctx.lineTo(lx + 5, baseY - 40);
+  ctx.lineTo(lx + 9, baseY);
   ctx.closePath();
   ctx.fill();
   ctx.fillStyle = C.red;
-  ctx.fillRect(lx - 8, baseY - 46, 16, 8);
-  ctx.fillRect(lx - 9, baseY - 22, 18, 8);
+  ctx.fillRect(lx - 6, baseY - 29, 12, 6);
+  ctx.fillRect(lx - 7, baseY - 14, 14, 6);
   ctx.fillStyle = C.gold;
   ctx.beginPath();
-  ctx.arc(lx, baseY - 68, 7, 0, Math.PI * 2);
+  ctx.arc(lx, baseY - 44, 5, 0, Math.PI * 2);
   ctx.fill();
   const beamA = frozen ? -0.5 : -0.5 + Math.sin(t * 0.7) * 0.35;
   ctx.save();
-  ctx.translate(lx, baseY - 68);
+  ctx.translate(lx, baseY - 44);
   ctx.rotate(beamA);
-  const grad = ctx.createLinearGradient(0, 0, 150, 0);
+  const grad = ctx.createLinearGradient(0, 0, 110, 0);
   grad.addColorStop(0, 'rgba(255, 210, 110, 0.55)');
   grad.addColorStop(1, 'rgba(255, 210, 110, 0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  ctx.lineTo(150, -12);
-  ctx.lineTo(150, 12);
+  ctx.lineTo(110, -9);
+  ctx.lineTo(110, 9);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
   // Buildings, varied heights, with lit windows in two tones: cool
   // ice-blue windows on the Pier side, warm amber on the Lighthouse side.
   ctx.fillStyle = '#16294d';
-  const builds = [[90, 40, 46], [150, 58, 34], [200, 46, 52], [262, 66, 30], [310, 50, 44], [120, 30, 26], [232, 34, 40]];
-  for (const [bx, bw, bh] of builds) {
-    ctx.fillRect(x + bx, baseY - bh, bw, bh);
+  const builds = [[0.38, 0.13, 30], [0.54, 0.11, 22], [0.68, 0.14, 36], [0.85, 0.11, 26]];
+  for (const [fx, fw, fh] of builds) {
+    ctx.fillRect(x + fx * w, baseY - fh, fw * w, fh);
   }
-  for (let i = 0; i < 18; i++) {
-    const wx = x + 96 + ((i * 37) % 250);
-    const wy = baseY - 8 - ((i * 23) % 52);
+  for (let i = 0; i < 10; i++) {
+    const wx = x + (0.4 + ((i * 37) % 52) / 100) * w;
+    const wy = baseY - 6 - ((i * 23) % 30);
     // Left half of the skyline = ice windows, right half = fire windows.
     ctx.fillStyle = wx < x + w / 2 ? '#9fe0e2' : C.gold;
-    ctx.fillRect(wx, wy, 4, 5);
+    ctx.fillRect(wx, wy, 3, 4);
   }
   // Water with lantern reflections and wave crests: overlapping arcs
   // that read as both waves and dragon scales — pale blue on the ice
@@ -334,77 +444,107 @@ function drawSkyline(ctx, x, y, w, h, t, frozen, festival) {
   ctx.fillStyle = '#0d2a4a';
   ctx.fillRect(x + 2, baseY + 2, w - 4, h - (baseY - y) - 4);
   ctx.fillStyle = 'rgba(255, 179, 71, 0.7)';
-  for (let i = 0; i < 5; i++) {
-    const rx = x + 40 + i * 68;
-    const rw = 26 + ((i * 13) % 18);
-    ctx.fillRect(rx, baseY + 12 + (i % 2) * 8, rw, 3);
+  for (let i = 0; i < 3; i++) {
+    const rx = x + 0.28 * w + i * 0.3 * w;
+    ctx.fillRect(rx, baseY + 8 + (i % 2) * 6, 20, 3);
   }
   ctx.lineWidth = 1.5;
-  for (let row = 0; row < 2; row++) {
-    const wy = baseY + 26 + row * 12;
-    for (let i = 0; i < 9; i++) {
-      const wx = x + 22 + i * 40;
-      const iceSide = wx < x + w / 2;
-      ctx.strokeStyle = iceSide ? 'rgba(159, 224, 226, 0.5)' : 'rgba(255, 157, 46, 0.5)';
-      ctx.beginPath();
-      ctx.arc(wx, wy, 12, Math.PI * 1.15, Math.PI * 1.85);
-      ctx.stroke();
+  const wy = baseY + 22;
+  for (let i = 0; i < 5; i++) {
+    const wx = x + 16 + i * 40;
+    const iceSide = wx < x + w / 2;
+    ctx.strokeStyle = iceSide ? 'rgba(159, 224, 226, 0.5)' : 'rgba(255, 157, 46, 0.5)';
+    ctx.beginPath();
+    ctx.arc(wx, wy, 10, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+  }
+  // Distant boat: a small hull, a mast and a lantern.
+  const bx = x + 0.68 * w;
+  const by = baseY + 30;
+  ctx.fillStyle = '#0a1428';
+  ctx.beginPath();
+  ctx.moveTo(bx - 16, by);
+  ctx.lineTo(bx + 16, by);
+  ctx.lineTo(bx + 10, by + 6);
+  ctx.lineTo(bx - 10, by + 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#3a5a80';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.lineTo(bx, by - 13);
+  ctx.stroke();
+  ctx.fillStyle = '#ffb347';
+  ctx.beginPath();
+  ctx.arc(bx, by - 15, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  text(ctx, 'LANTERN HARBOUR', x + 12, y + h - 8, '700 10px system-ui, sans-serif', C.dim);
+}
+
+// Wrap one dot-matrix line to the panel width (Courier, fixed char width).
+function wrapDotLine(ctx, s, maxW, fontPx) {
+  ctx.font = `700 ${fontPx}px "Courier New", monospace`;
+  const words = s.split(' ');
+  const lines = [];
+  let cur = '';
+  for (const wd of words) {
+    const trial = cur ? cur + ' ' + wd : wd;
+    if (ctx.measureText(trial).width <= maxW || !cur) {
+      cur = trial;
+    } else {
+      lines.push(cur);
+      cur = wd;
     }
   }
-  // Distant boats: a small hull, a mast and a lantern each — one on the
-  // ice side (cool lantern), one on the fire side (warm lantern).
-  for (const [bx, lantern] of [[110, '#9fe0e2'], [290, '#ffb347']]) {
-    const by = baseY + 34;
-    ctx.fillStyle = '#0a1428';
-    ctx.beginPath();
-    ctx.moveTo(x + bx - 22, by);
-    ctx.lineTo(x + bx + 22, by);
-    ctx.lineTo(x + bx + 14, by + 8);
-    ctx.lineTo(x + bx - 14, by + 8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#3a5a80';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(x + bx, by);
-    ctx.lineTo(x + bx, by - 18);
-    ctx.stroke();
-    ctx.fillStyle = lantern;
-    ctx.beginPath();
-    ctx.arc(x + bx, by - 21, 3, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  text(ctx, 'LANTERN HARBOUR — NIGHT PIER', x + 14, y + h - 8, '700 11px system-ui, sans-serif', C.dim);
+  if (cur) lines.push(cur);
+  return lines;
 }
 
 function drawRightPanel(ctx, game) {
-  const x = 890;
-  const w = 378;
-  // Dot-matrix objective display.
+  // Narrow compact panel (215 px). The high-score table is GONE from here
+  // (Phase D step 1): it shows only on the end-of-game screen, where the
+  // centre overlay owns it. What stays: dot-matrix objective, lantern
+  // dots, the three objective rows, kickback chip, plunger bar (serving),
+  // twin-dragons emblem.
+  const x = RIGHT_X;
+  const w = PANEL_W;
+  // Dot-matrix objective display. The 215 px panel fits ~25 chars per line
+  // at 13 px Courier, so a long objective wraps to two lines (up to 4
+  // lines in the box) instead of shrinking to an unreadable size.
   ctx.fillStyle = '#04120a';
-  rr(ctx, x, 68, w, 74, 8);
+  rr(ctx, x, 68, w, 108, 8);
   ctx.fill();
   ctx.strokeStyle = '#1d5c33';
   ctx.stroke();
   const obj = objectiveText(game);
+  const inner = w - 20;
+  const flat = [];
+  obj.forEach((ln, gi) => {
+    for (const s of wrapDotLine(ctx, ln, inner, 13)) flat.push({ s, gi });
+  });
+  const shown = flat.slice(0, 4);
+  const lh = 17;
+  let yy = 68 + (108 - shown.length * lh) / 2 + 13;
   ctx.save();
   ctx.shadowColor = '#ffb347';
   ctx.shadowBlur = 8;
-  text(ctx, obj[0], x + 16, 98, '700 17px "Courier New", monospace', '#ffb347');
-  text(ctx, obj[1], x + 16, 124, '700 15px "Courier New", monospace', '#ffcf7d');
+  for (let i = 0; i < shown.length; i++) {
+    text(ctx, shown[i].s, x + 10, yy + i * lh, '700 13px "Courier New", monospace', shown[i].gi === 0 ? '#ffb347' : '#ffcf7d');
+  }
   ctx.restore();
   // Lantern dots L-A-N-T-E-R-N.
-  text(ctx, 'LANTERNS', x + 2, 168, '800 13px system-ui, sans-serif', C.gold);
+  text(ctx, 'LANTERNS', x + 2, 198, '800 14px system-ui, sans-serif', C.gold);
   const letters = 'LANTERN';
   for (let i = 0; i < 7; i++) {
-    const cx = x + 24 + i * 52;
+    const cx = x + 16 + i * 28;
     const lit = game.rules.lanterns[i];
     ctx.beginPath();
-    ctx.arc(cx, 192, 17, 0, Math.PI * 2);
+    ctx.arc(cx, 214, 12, 0, Math.PI * 2);
     if (lit) {
       ctx.save();
       ctx.shadowColor = C.gold;
-      ctx.shadowBlur = 14;
+      ctx.shadowBlur = 12;
       ctx.fillStyle = C.gold;
       ctx.fill();
       ctx.restore();
@@ -415,151 +555,148 @@ function drawRightPanel(ctx, game) {
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
-    text(ctx, letters[i], cx, 197, '800 13px system-ui, sans-serif', lit ? '#1a1206' : C.dim, 'center');
+    text(ctx, letters[i], cx, 218, '800 12px system-ui, sans-serif', lit ? '#1a1206' : C.dim, 'center');
   }
   // OBJECTIVES — the three parallel tracks (TIDE chain, ball lock / dock,
   // ramp rally), each with its own indicator, so the player must choose
-  // where to shoot. This is the "spinning plates" block.
+  // where to shoot. This is the "spinning plates" block. Each row is two
+  // lines in the narrow panel: label + pips, then the status text below.
+  // Status text is 13 px (item 1): the dense HUD rows stay legible at
+  // thumbnail size without clipping the 215 px panel.
   const r = game.rules;
-  text(ctx, 'OBJECTIVES', x + 2, 228, '800 13px system-ui, sans-serif', C.gold);
+  text(ctx, 'OBJECTIVES', x + 2, 244, '800 14px system-ui, sans-serif', C.gold);
   // TIDE chain meter.
   const chain = r.chain;
   const chainFrac = Math.min(1, chain / 10);
   ctx.fillStyle = '#1c2c47';
-  rr(ctx, x, 236, w, 16, 8);
+  rr(ctx, x, 252, w, 14, 7);
   ctx.fill();
   ctx.fillStyle = chain >= 10 ? C.red : chain >= 6 ? C.amber : C.teal;
   if (chainFrac > 0) {
-    rr(ctx, x, 236, Math.max(18, w * chainFrac), 16, 8);
+    rr(ctx, x, 252, Math.max(16, w * chainFrac), 14, 7);
     ctx.fill();
   }
   const chainText = chain >= 10
     ? `TIDE x5 — CHAIN ${chain} HITS`
-    : `TIDE x${r.mult} — ${chain} HITS — NEXT x${nextMult(chain)} AT ${nextMultAt(chain)}`;
-  text(ctx, chainText, x + 4, 268, '700 12px system-ui, sans-serif', C.text);
-  // DOCK row: 3 lock slots + status.
-  text(ctx, 'DOCK', x + 2, 290, '800 13px system-ui, sans-serif', C.gold);
-  for (let i = 0; i < 3; i++) {
-    const cx = x + 24 + i * 40;
-    ctx.beginPath();
-    ctx.arc(cx, 306, 10, 0, Math.PI * 2);
-    if (i < r.lockedBalls) {
-      ctx.fillStyle = C.teal;
-      ctx.fill();
-    } else {
-      ctx.fillStyle = '#1c2c47';
-      ctx.fill();
-      ctx.strokeStyle = r.dockOpen ? C.teal : C.line;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
+    : `TIDE x${r.mult} — ${chain} HITS — NEXT x${nextMult(chain)}`;
+  text(ctx, chainText, x + 4, 280, '700 13px system-ui, sans-serif', C.text);
+  // One objective row: label + pips on the first line, status text below.
+  function objRow(label, labelY, pipsY, statusY, pips, status, statusColor) {
+    text(ctx, label, x + 2, labelY, '800 14px system-ui, sans-serif', C.gold);
+    pips.forEach((p, i) => {
+      const cx = x + 16 + i * 36;
+      ctx.beginPath();
+      ctx.arc(cx, pipsY, 9, 0, Math.PI * 2);
+      if (p.filled) {
+        ctx.fillStyle = p.color;
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#1c2c47';
+        ctx.fill();
+        ctx.strokeStyle = p.ring || C.line;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    });
+    text(ctx, status, x + 4, statusY, '700 13px system-ui, sans-serif', statusColor);
   }
+  // DOCK row: 3 lock slots + status.
   const toDock = 4 - r.lanterns.filter(Boolean).length;
   const dockStatus = r.festival
     ? 'FESTIVAL RUNNING'
     : !r.dockOpen
-      ? `${toDock} MORE TARGET${toDock === 1 ? '' : 'S'} TO OPEN`
-      : `${r.lockedBalls}/3 LOCKED — SHOOT THE DOCK`;
-  text(ctx, dockStatus, x + 130, 310, '700 12px system-ui, sans-serif', r.dockOpen || r.festival ? C.teal : C.dim);
+      ? `${toDock} MORE TO OPEN`
+      : `${r.lockedBalls}/3 LOCKED — SHOOT DOCK`;
+  objRow('DOCK', 300, 314, 332,
+    [0, 1, 2].map((i) => ({
+      filled: i < r.lockedBalls,
+      color: C.teal,
+      ring: r.dockOpen ? C.teal : C.line,
+    })),
+    dockStatus, r.dockOpen || r.festival ? C.teal : C.dim);
   // RALLY row: 3 ramp pips + status.
-  text(ctx, 'RALLY', x + 2, 334, '800 13px system-ui, sans-serif', C.gold);
-  for (let i = 0; i < 3; i++) {
-    const cx = x + 24 + i * 40;
-    ctx.beginPath();
-    ctx.arc(cx, 350, 10, 0, Math.PI * 2);
-    if (r.rallyActive) {
-      ctx.fillStyle = C.red;
-      ctx.fill();
-    } else if (i < r.rampCombo) {
-      ctx.fillStyle = C.amber;
-      ctx.fill();
-    } else {
-      ctx.fillStyle = '#1c2c47';
-      ctx.fill();
-      ctx.strokeStyle = C.line;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-  }
   const rallyStatus = r.rallyActive
     ? `RALLY! ${Math.max(1, Math.ceil(r.rallyUntil - r.time))}s — RAMPS x2`
     : r.rampCombo > 0
-      ? `${r.rampCombo}/3 RAMPS — ${3 - r.rampCombo} MORE FOR RALLY`
-      : '3 RAMPS ON ONE BALL = RALLY';
-  text(ctx, rallyStatus, x + 130, 354, '700 12px system-ui, sans-serif', r.rallyActive ? C.red : C.dim);
+      ? `${r.rampCombo}/3 RAMPS — ${3 - r.rampCombo} MORE`
+      : '3 RAMPS = RALLY';
+  objRow('RALLY', 352, 366, 384,
+    [0, 1, 2].map((i) => ({
+      filled: r.rallyActive || i < r.rampCombo,
+      color: r.rallyActive ? C.red : C.amber,
+    })),
+    rallyStatus, r.rallyActive ? C.red : C.dim);
+  // DRAGON PEARL row: two pips (Pier teal / Lighthouse red) + status.
+  // The mode is summoned by completing a Rally; while it runs the row
+  // shows the countdown and the ramp still needed.
+  const dragonStatus = !r.dragon.active
+    ? 'RALLY SUMMONS THE PEARL'
+    : `PEARL ${Math.max(0, Math.ceil(r.dragon.until - r.time))}s — SHOOT ${!r.dragon.pierHit && !r.dragon.lightHit ? 'BOTH RAMPS' : r.dragon.pierHit ? 'LIGHTHOUSE' : 'PIER'}`;
+  objRow('DRAGON', 404, 418, 436,
+    [
+      { filled: r.dragon.pierHit, color: C.teal, ring: r.dragon.active ? C.teal : C.line },
+      { filled: r.dragon.lightHit, color: C.red, ring: r.dragon.active ? C.red : C.line },
+    ],
+    dragonStatus, r.dragon.active ? C.gold : C.dim);
   // Kickback status — hidden once the game is over: the centre overlay
   // owns the final table then, and the kickback is irrelevant.
   if (game.state !== 'gameOver') {
     const kb = r.kickbackArmed;
     ctx.fillStyle = kb ? C.teal : '#2a3a55';
-    rr(ctx, x, 374, w, 30, 8);
+    rr(ctx, x, 448, w, 28, 8);
     ctx.fill();
-    text(ctx, kb ? 'KICKBACK READY — OUTLANE SAVE ARMED' : 'KICKBACK SPENT — 2 RAMPS TO RE-LIGHT', x + 14, 394, '700 12px system-ui, sans-serif', kb ? '#06231f' : C.dim);
+    text(ctx, kb ? 'KICKBACK READY — ARMED' : 'KICKBACK SPENT — 2 RAMPS', x + 10, 467, '700 13px system-ui, sans-serif', kb ? '#06231f' : C.dim);
   }
   // Plunger power bar (only while serving).
   if (game.state === 'serving') {
-    text(ctx, 'PLUNGER POWER', x + 2, 422, '800 13px system-ui, sans-serif', C.gold);
+    text(ctx, 'PLUNGER POWER', x + 2, 492, '800 14px system-ui, sans-serif', C.gold);
     ctx.fillStyle = '#1c2c47';
-    rr(ctx, x, 430, w, 22, 8);
+    rr(ctx, x, 498, w, 18, 8);
     ctx.fill();
     // Perfect zone 70-88%.
     ctx.fillStyle = 'rgba(46, 196, 182, 0.55)';
-    ctx.fillRect(x + w * 0.7, 430, w * 0.18, 22);
+    ctx.fillRect(x + w * 0.7, 498, w * 0.18, 18);
     ctx.fillStyle = C.amber;
     const pw = Math.max(6, w * game.plungerPower);
-    rr(ctx, x, 430, pw, 22, 8);
+    rr(ctx, x, 498, pw, 18, 8);
     ctx.fill();
-    text(ctx, 'HOLD SPACE — RELEASE IN THE GREEN FOR A SKILL SHOT', x + 4, 468, '700 11px system-ui, sans-serif', C.text);
+    text(ctx, 'HOLD SPACE — RELEASE IN GREEN', x + 4, 528, '700 13px system-ui, sans-serif', C.text);
   }
-  // High scores — hidden on the game-over screen (the centre overlay
-  // shows the same table there). While serving, the block sits lower so
-  // the "HOLD SPACE" line and the HIGH SCORES heading read as separate
-  // blocks instead of crowding each other.
-  if (game.state !== 'gameOver') {
-    const hy = game.state === 'serving' ? 490 : 422;
-    text(ctx, 'HIGH SCORES', x + 2, hy, '800 13px system-ui, sans-serif', C.gold);
-    game.highs.slice(0, 5).forEach((h, i) => {
-      const yy = hy + 22 + i * 22;
-      text(ctx, `${i + 1}.`, x + 4, yy, '700 13px system-ui, sans-serif', C.dim);
-      text(ctx, h.name, x + 30, yy, '700 13px system-ui, sans-serif', C.text);
-      text(ctx, fmt(h.score), x + w - 4, yy, '700 13px system-ui, sans-serif', C.text, 'right');
-    });
-  }
-  // Twin-dragons emblem, in the space below the high scores (when the
+  // Twin-dragons emblem, in the space below the kickback chip (when the
   // panel is not full): the two dragons as a yin-yang — ice teal on the
   // left, fire red-orange on the right, each head at the other's tail.
   // Decoration only; it never moves or resizes any panel content.
   if (game.state !== 'gameOver' && game.state !== 'serving') {
     const ex = x + w / 2;
-    const ey = 600;
+    const ey = 566;
     ctx.fillStyle = C.panel2;
     ctx.beginPath();
-    ctx.arc(ex, ey, 26, 0, Math.PI * 2);
+    ctx.arc(ex, ey, 24, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = C.gold;
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    ctx.lineWidth = 9;
+    ctx.lineWidth = 8;
     ctx.lineCap = 'round';
     ctx.strokeStyle = C.teal;
     ctx.beginPath();
-    ctx.arc(ex, ey, 17, Math.PI / 2, Math.PI * 1.5);
+    ctx.arc(ex, ey, 16, Math.PI / 2, Math.PI * 1.5);
     ctx.stroke();
     ctx.strokeStyle = C.red;
     ctx.beginPath();
-    ctx.arc(ex, ey, 17, Math.PI * 1.5, Math.PI / 2);
+    ctx.arc(ex, ey, 16, Math.PI * 1.5, Math.PI / 2);
     ctx.stroke();
     // Heads: teal head at the top of the red arc, red head at the bottom
     // of the teal arc.
     ctx.fillStyle = C.teal;
     ctx.beginPath();
-    ctx.arc(ex, ey - 17, 6, 0, Math.PI * 2);
+    ctx.arc(ex, ey - 16, 5.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = C.red;
     ctx.beginPath();
-    ctx.arc(ex, ey + 17, 6, 0, Math.PI * 2);
+    ctx.arc(ex, ey + 16, 5.5, 0, Math.PI * 2);
     ctx.fill();
-    text(ctx, 'SONG LONG · TWIN DRAGONS', ex, 646, '700 11px system-ui, sans-serif', C.gold, 'center');
+    text(ctx, 'SONG LONG · TWIN DRAGONS', ex, 608, '700 10px system-ui, sans-serif', C.gold, 'center');
   }
 }
 
@@ -587,10 +724,15 @@ function objectiveText(game) {
 }
 
 // Festival light rays: golden beams radiating from the dock while the
-// Festival runs. Twelve wedges, alternating strong/faint, rotating
+// Festival runs. Eight wedges, alternating strong/faint, rotating
 // slowly in live play (fixed when frozen, so captures are deterministic).
 // Clipped to the table rectangle so the beams never paint over the top
 // bar, the side panels or the ticker. Rendering only.
+// Toned down (round 3 polish, 2026-12-10): 12 -> 8 rays, radius
+// 420 -> 300 (confined toward the dock), alpha 0.13/0.06 -> 0.08/0.03 —
+// the old rays washed the lower table pale where the ball travels. The
+// Festival still reads as the warm golden frame (core glow + warm wash
+// + glowing dragons/bumpers/balls are kept).
 function drawFestivalRays(ctx, game, t, frozen) {
   ctx.save();
   ctx.beginPath();
@@ -602,14 +744,14 @@ function drawFestivalRays(ctx, game, t, frozen) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(rot);
-  for (let i = 0; i < 12; i++) {
-    const a0 = (i / 12) * Math.PI * 2;
+  for (let i = 0; i < 8; i++) {
+    const a0 = (i / 8) * Math.PI * 2;
     const a1 = a0 + (i % 2 === 0 ? 0.10 : 0.05);
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 420, a0, a1);
+    ctx.arc(0, 0, 300, a0, a1);
     ctx.closePath();
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 200, 90, 0.13)' : 'rgba(255, 200, 90, 0.06)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 200, 90, 0.08)' : 'rgba(255, 200, 90, 0.03)';
     ctx.fill();
   }
   ctx.restore();
@@ -624,13 +766,131 @@ function drawFestivalRays(ctx, game, t, frozen) {
   ctx.restore();
 }
 
+// Festival string lights (item 3): small coloured bulbs spaced along the
+// table's gold frame — gold, teal and red-orange in turn, every second
+// one burning bright — so the Festival frame reads as lit up at a glance,
+// including at 400 px. The bulbs follow the real table boundary (the same
+// polyline as tableBoundaryPath), spaced ~24 px apart, so they hug the
+// frame and never cover the ball, the flippers, the ramps or the targets.
+// Frozen captures use a fixed bright/dim alternation (deterministic);
+// live play blinks them on a slow sine. Rendering only.
+function drawFestivalLights(ctx, t, frozen) {
+  const pts = [{ x: 20, y: 600 }, { x: 20, y: 140 }];
+  for (let i = 0; i <= 14; i++) {
+    const th = Math.PI + (i / 14) * Math.PI;
+    pts.push({ x: 230 + 210 * Math.cos(th), y: 140 + 115 * Math.sin(th) });
+  }
+  pts.push({ x: 440, y: 600 }, { x: 90, y: 600 }, { x: 90, y: 570 },
+    { x: 70, y: 558 }, { x: 45, y: 530 }, { x: 20, y: 480 }, { x: 20, y: 600 });
+  const cols = ['#ffd97a', '#2ec4b6', '#ff5a3c'];
+  let seg = 0;
+  let walked = 0;
+  let next = 12;
+  let i = 0;
+  while (seg < pts.length - 1) {
+    const a = pts[seg];
+    const b = pts[seg + 1];
+    const segLen = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    while (walked + segLen >= next) {
+      const f = (next - walked) / segLen;
+      const x = a.x + (b.x - a.x) * f;
+      const y = a.y + (b.y - a.y) * f;
+      const bright = frozen ? i % 2 === 0 : Math.sin(t * 5 + i * 1.3) > 0;
+      ctx.save();
+      if (bright) {
+        ctx.shadowColor = cols[i % 3];
+        ctx.shadowBlur = 10;
+      }
+      ctx.globalAlpha = bright ? 1 : 0.55;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = cols[i % 3];
+      ctx.fill();
+      ctx.restore();
+      i++;
+      next += 24;
+    }
+    walked += segLen;
+    seg++;
+  }
+}
+
+// Festival light particles (item 3): ~26 small gold sparkles drifting up
+// over the playfield while the Festival runs, so the mode has movement
+// and light even where the ball isn't. Positions are a fixed hash of the
+// index (deterministic in frozen captures); live play drifts them slowly
+// upward with wraparound. Rendering only.
+function drawFestivalParticles(ctx, t, frozen) {
+  for (let i = 0; i < 26; i++) {
+    const x = 30 + ((i * 97) % 400);
+    let y = 40 + ((i * 61) % 520);
+    if (!frozen) y = 40 + ((y - 40 - t * 10 - i * 17) % 520 + 520) % 520;
+    const r = 1.8 + (i % 3) * 0.7;
+    const a = 0.4 + 0.2 * ((i * 7) % 4);
+    ctx.save();
+    ctx.shadowColor = '#ffd97a';
+    ctx.shadowBlur = 6;
+    ctx.globalAlpha = a;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// The real table boundary, in table coordinates: outer walls, arch,
+// bottom edge, and the left wall's inward curve. The playfield fill and
+// the gold frame both use this one path, so the frame hugs the table
+// exactly — including the arched top, where a rectangular frame would
+// float above the arch. (The corner triangle below-left of the left-wall
+// curve is outside the table and stays page background.)
+function tableBoundaryPath(ctx) {
+  ctx.beginPath();
+  ctx.moveTo(20, 600);
+  ctx.lineTo(20, 140);
+  // Arch outline (same ellipse as the sim).
+  for (let i = 0; i <= 14; i++) {
+    const th = Math.PI + (i / 14) * Math.PI;
+    ctx.lineTo(230 + 210 * Math.cos(th), 140 + 115 * Math.sin(th));
+  }
+  ctx.lineTo(440, 600);
+  // Bottom edge, then up along the left wall's inward curve (the sim's
+  // left wall: (20,480) -> (45,530) -> (70,558) -> (90,570)).
+  ctx.lineTo(90, 600);
+  ctx.lineTo(90, 570);
+  ctx.lineTo(70, 558);
+  ctx.lineTo(45, 530);
+  ctx.lineTo(20, 480);
+  ctx.closePath();
+}
+
+// Bold gold frame + thick dark border around the table (Phase D step 1).
+// Drawn last in drawTable so it stays crisp over the wall rails: the
+// outer walls read as a gold rim with a dark halo, the inner rails keep
+// their light colour. CLEAN outline + frame only — NOT the floral /
+// xiangyun border Tien had removed (drawBorder stays deleted).
+function drawTableFrame(ctx) {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  tableBoundaryPath(ctx);
+  ctx.strokeStyle = '#05080f';
+  ctx.lineWidth = 9;
+  ctx.stroke();
+  tableBoundaryPath(ctx);
+  ctx.strokeStyle = C.gold;
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawTable(ctx, game, t, ui) {
   const table = game.table;
   const shakeX = game.shake > 0 && !ui.frozen ? (Math.random() - 0.5) * game.shake : 0;
   const shakeY = game.shake > 0 && !ui.frozen ? (Math.random() - 0.5) * game.shake : 0;
   ctx.save();
   ctx.translate(TABLE_OX + shakeX, TABLE_OY + shakeY);
-  ctx.scale(TABLE_SCALE, TABLE_SCALE);
+  ctx.scale(TABLE_SX, TABLE_SY);
   // Playfield. The fill follows the real table boundary — the outer walls,
   // the arch, the bottom edge, and the left wall's inward curve — so the
   // playfield is the full table, not a triangle. (The first version closed
@@ -646,25 +906,7 @@ function drawTable(ctx, game, t, ui) {
   g.addColorStop(0, C.playA);
   g.addColorStop(1, C.playB);
   ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.moveTo(20, 600);
-  ctx.lineTo(20, 140);
-  // Arch outline (same ellipse as the sim).
-  for (let i = 0; i <= 14; i++) {
-    const th = Math.PI + (i / 14) * Math.PI;
-    ctx.lineTo(230 + 210 * Math.cos(th), 140 + 115 * Math.sin(th));
-  }
-  ctx.lineTo(440, 600);
-  // Bottom edge, then up along the left wall's inward curve (the sim's
-  // left wall: (20,480) -> (45,530) -> (70,558) -> (90,570)). The corner
-  // triangle below-left of that curve is outside the table and stays
-  // page background, so no fill spills past the rail.
-  ctx.lineTo(90, 600);
-  ctx.lineTo(90, 570);
-  ctx.lineTo(70, 558);
-  ctx.lineTo(45, 530);
-  ctx.lineTo(20, 480);
-  ctx.closePath();
+  tableBoundaryPath(ctx);
   ctx.fill();
   // Subtle water dots on the playfield. They run the full height of the
   // table (down to the bottom edge), so the drain below the flippers
@@ -683,35 +925,59 @@ function drawTable(ctx, game, t, ui) {
   // Festival warmth: a warm golden glow washes over the playfield while
   // the Festival runs (rendering only — the sim is untouched). The radial
   // gradient fades to transparent at the edges, so nothing spills past
-  // the playfield boundary.
+  // the playfield boundary. Strengthened (item 3, 2026-12-10): 0.14/0.06
+  // -> 0.18/0.08 — the Festival must read as a different table at a
+  // glance, including at 400 px, and the old wash was too quiet next to
+  // the regular game's blue. Still fades before the lower table's ball
+  // lane, so the ball keeps its contrast.
   if (game.rules.festival) {
-    const warm = ctx.createRadialGradient(230, 340, 40, 230, 340, 380);
-    warm.addColorStop(0, 'rgba(255, 170, 70, 0.22)');
-    warm.addColorStop(0.6, 'rgba(255, 140, 50, 0.10)');
+    const warm = ctx.createRadialGradient(230, 340, 40, 230, 340, 320);
+    warm.addColorStop(0, 'rgba(255, 170, 70, 0.18)');
+    warm.addColorStop(0.6, 'rgba(255, 140, 50, 0.08)');
     warm.addColorStop(1, 'rgba(255, 140, 50, 0)');
     ctx.fillStyle = warm;
     ctx.fillRect(0, 0, 460, 600);
   }
 
-  drawRamps(ctx, table, t, ui.frozen, game.rules.festival);
+  drawRamps(ctx, table, t, ui.frozen, game.rules.festival, game.rules.dragon);
   drawDock(ctx, table, game, t, ui.frozen);
-  drawCulverts(ctx, table, game, t, ui.frozen);
+  drawDragonPearl(ctx, game, t, ui.frozen);
   drawWalls(ctx, table);
+  // Culverts AFTER the walls: the left orbit guide ends at (95,420) and
+  // its round end-cap used to paint over the "C" of the left CULVERT
+  // label (the label sits at (110,425), right where the cap ends).
+  drawCulverts(ctx, table, game, t, ui.frozen);
   drawBumpers(ctx, table, game);
   drawTargets(ctx, table, t);
+  drawRollovers(ctx, table, game);
   // Festival light rays radiate from the dock over the table (rendering
   // only); the balls are drawn after them, so they stay crisp on top.
   if (game.rules.festival) drawFestivalRays(ctx, game, t, ui.frozen);
   drawSlings(ctx, table);
+  // The spinner paints AFTER the slingshots: its bar sits at the top of
+  // the left inlane, and the sling triangle is opaque — drawing the bar
+  // before the slings buried it under the sling fill.
+  drawSpinner(ctx, table, game);
   drawPlunger(ctx, game);
   drawFlippers(ctx, table);
   drawBalls(ctx, game);
+  drawParticles(ctx, game);
+  // Festival light particles drift over the table (item 3) — drawn after
+  // the balls so the gold sparkles read on top of the playfield, before
+  // the frame so the frame stays crisp.
+  if (game.rules.festival) drawFestivalParticles(ctx, t, ui.frozen);
+  // Gold frame + dark border around the table, drawn last so it stays
+  // crisp over the wall rails.
+  drawTableFrame(ctx);
+  // Festival string lights run along the gold frame (item 3) — drawn
+  // after the frame so the bulbs sit ON it, not under it.
+  if (game.rules.festival) drawFestivalLights(ctx, t, ui.frozen);
   // Drain label.
   text(ctx, 'DRAIN', 230, 592, '800 10px system-ui, sans-serif', 'rgba(255,90,60,0.55)', 'center');
   ctx.restore();
 }
 
-function drawRamps(ctx, table, t, frozen, festival) {
+function drawRamps(ctx, table, t, frozen, festival, dragon) {
   for (const ramp of table.ramps) {
     const pts = ramp.path.pts;
     // The ramp IS a dragon: Pier is the ICE dragon (teal, pale ice-blue
@@ -724,8 +990,10 @@ function drawRamps(ctx, table, t, frozen, festival) {
       : { body: '#e4572e', belly: '#ffb347', accent: '#ffcf7d', glow: '#ff8c42', eye: '#ffd97a' };
     // Festival glow: the whole dragon body burns brighter while the
     // Festival runs — a wide soft halo stroke under the body, so both
-    // dragons light up the table. Rendering only.
-    if (festival) {
+    // dragons light up the table. The same halo burns while the Dragon
+    // Pearl runs (both dragons glow in either mode). Rendering only.
+    const dragonGlow = dragon && dragon.active;
+    if (festival || dragonGlow) {
       ctx.save();
       ctx.strokeStyle = pal.glow;
       ctx.globalAlpha = 0.55;
@@ -740,7 +1008,17 @@ function drawRamps(ctx, table, t, frozen, festival) {
       ctx.stroke();
       ctx.restore();
     }
-    // Dragon body: a wide band along the guided path.
+    // Dragon body: a wide band along the guided path, with a thick dark
+    // outline under it (36 under 30) so the ramp reads as a bordered
+    // band, not a flat stripe — Phase D step 1.
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.strokeStyle = '#0a1428';
+    ctx.lineWidth = 36;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
@@ -850,17 +1128,25 @@ function drawRamps(ctx, table, t, frozen, festival) {
       }
       ctx.stroke();
     }
-    // Dragon head at the mouth, tail at the exit.
+    // Dragon head at the mouth, tapering tail at the exit.
     drawDragonHead(ctx, ramp, pal);
-    drawDragonTail(ctx, ramp, pal);
+    drawDragonTail(ctx, ramp, pal, festival, dragonGlow);
     // Mouth ring (pulses when frozen? no — steady when frozen). During
     // the Festival it flares brighter and wider, like a lit lantern.
+    // During the Dragon Pearl the ramp still needed flares the same way,
+    // so the player sees at a glance which mouth to shoot; a ramp
+    // already hit in the mode goes back to its normal pulse. The ring
+    // radius follows ramp.mouth.r, so the Lighthouse r 28 mouth draws
+    // 4 px larger than the Pier r 24 one, and the label below sits 4 px
+    // lower (my = mouth.y + mouth.r + 14) — both scale automatically.
     const pulse = frozen ? 0.5 : 0.5 + 0.5 * Math.sin(t * 4);
+    const needThis = dragonGlow && !(ramp.name === 'Pier Ramp' ? dragon.pierHit : dragon.lightHit);
+    const flare = festival || needThis;
     ctx.beginPath();
-    ctx.arc(ramp.mouth.x, ramp.mouth.y, ramp.mouth.r + (festival ? 4 : 0), 0, Math.PI * 2);
+    ctx.arc(ramp.mouth.x, ramp.mouth.y, ramp.mouth.r + (flare ? 4 : 0), 0, Math.PI * 2);
     ctx.strokeStyle = ramp.color;
-    ctx.globalAlpha = festival ? 0.95 : 0.45 + 0.3 * pulse;
-    ctx.lineWidth = festival ? 5 : 3;
+    ctx.globalAlpha = flare ? 0.95 : 0.45 + 0.3 * pulse;
+    ctx.lineWidth = flare ? 5 : 3;
     ctx.stroke();
     ctx.globalAlpha = 1;
     // Peak tag: name the hump itself, so each ramp reads as its own ramp
@@ -1178,40 +1464,165 @@ function drawDragonHead(ctx, ramp, pal) {
   ctx.stroke();
 }
 
-// Dragon tail at a ramp exit. The ball falls out at the tail: a tapering
-// tail (two shrinking circles) extends from the path end along the exit
-// direction, ending in a small accent fin. Kept short so the two tails
-// — which point toward each other across the table centre — stay
-// distinct.
-function drawDragonTail(ctx, ramp, pal) {
+// Dragon tail at a ramp exit. REMOVED THE COIL (item 5, 2026-12-10):
+// the 1.25-turn spiral coil (Phase D step 2, then enlarged to R 14 with
+// a pale belly-coloured rope, a dark halo disc and a bigger fin) never
+// read as a coil — at full size it was a pale knotted blob with a
+// diamond in the middle (the spiral groove was only faintly visible on
+// the teal tail), and at 400 px it was a ~10 px round knob at the ramp
+// end. A feature that reads as a blob at both sizes is worse than no
+// feature, so the coil is gone and the tail is back to the simple
+// tapering tail it was before Phase D step 2: two shrinking circles
+// along the exit direction, ending in a small accent fin. Kept short so
+// the two tails — which point toward each other across the table centre
+// — stay distinct. Rendering only — the exit point, exit direction and
+// guided path are untouched.
+function drawDragonTail(ctx, ramp, pal, festival, dragonGlow) {
   const e = ramp.exit;
   const d = e.dir; // unit: the direction the ball leaves (down toward the table)
   ctx.save();
   ctx.shadowColor = pal.glow;
-  ctx.shadowBlur = 10;
-  ctx.fillStyle = pal.body;
-  const radii = [11, 8];
-  for (let i = 0; i < 2; i++) {
-    const cx = e.x + d.x * (9 + i * 10);
-    const cy = e.y + d.y * (9 + i * 10);
+  ctx.shadowBlur = festival || dragonGlow ? 16 : 8;
+  // Two shrinking circles along the exit direction: the tail tapers away
+  // from the body's end.
+  for (const [dist, r] of [[8, 8], [16, 5]]) {
     ctx.beginPath();
-    ctx.arc(cx, cy, radii[i], 0, Math.PI * 2);
+    ctx.arc(e.x + d.x * dist, e.y + d.y * dist, r, 0, Math.PI * 2);
+    ctx.fillStyle = pal.body;
     ctx.fill();
+    ctx.strokeStyle = '#0a1428';
+    ctx.lineWidth = 2;
+    ctx.stroke();
   }
   ctx.restore();
-  // Tail fin: a small diamond at the tip.
-  const fx = e.x + d.x * 30;
-  const fy = e.y + d.y * 30;
+  // Small accent fin at the tail tip, pointing along the exit direction.
+  const fx = e.x + d.x * 24;
+  const fy = e.y + d.y * 24;
   const nx = -d.y;
   const ny = d.x;
   ctx.fillStyle = pal.accent;
   ctx.beginPath();
-  ctx.moveTo(fx + d.x * 10, fy + d.y * 10);
-  ctx.lineTo(fx + nx * 8, fy + ny * 8);
-  ctx.lineTo(fx - d.x * 6, fy - d.y * 6);
-  ctx.lineTo(fx - nx * 8, fy - ny * 8);
+  ctx.moveTo(fx + d.x * 8, fy + d.y * 8);
+  ctx.lineTo(fx + nx * 5, fy + ny * 5);
+  ctx.lineTo(fx - d.x * 5, fy - d.y * 5);
+  ctx.lineTo(fx - nx * 5, fy - ny * 5);
   ctx.closePath();
   ctx.fill();
+}
+
+// The DRAGON PEARL mode banner: a single-line gold pill in the open
+// lower-middle band of the table (x 156-304, y 380-410), drawn while the
+// mode runs — a real in-game visual, not a screenshot-only label. SHRUNK
+// (item 2, 2026-12-10): the old banner was two lines, 64 px tall
+// (y 376-440), and its right end sat ON the right culvert mouth
+// (300,430) r 16 — the mouth's top edge is y 414 — and it filled the
+// centre fall lane. The new pill is 30 px tall and its bottom (y 410)
+// clears the right culvert mouth by 4 px; the left culvert (110,395)
+// is clear in x (its right edge is x 126, the pill starts at x 156);
+// the CULVERT labels (y ~425/460) sit below it; the dock basin ends at
+// y 360 and the PIER/LIGHTHOUSE mouth labels end at y 373, so the pill
+// clears everything above it too. The ball is drawn AFTER this banner,
+// so a ball falling through the centre lane renders on top of the pill,
+// never behind it. The top-of-table alternative was rejected: the frozen
+// shot label (screen y 66-100) covers the arch-top interior, so a banner
+// up there would be hidden behind the label in the screenshots. The
+// "DRAGON PEARL 14s" top-bar pill and the dot-matrix stay as they are.
+function drawDragonBanner(ctx, t, frozen) {
+  const pulse = frozen ? 0.5 : 0.5 + 0.5 * Math.sin(t * 4);
+  ctx.save();
+  ctx.shadowColor = '#ffb347';
+  ctx.shadowBlur = 12 + 6 * pulse;
+  const bg = ctx.createLinearGradient(156, 380, 156, 410);
+  bg.addColorStop(0, '#ffd97a');
+  bg.addColorStop(1, '#ff9d2e');
+  ctx.fillStyle = bg;
+  rr(ctx, 156, 380, 148, 30, 10);
+  ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = '#7a4a00';
+  ctx.lineWidth = 2;
+  rr(ctx, 156, 380, 148, 30, 10);
+  ctx.stroke();
+  text(ctx, 'DRAGON PEARL', 230, 402, '800 18px system-ui, sans-serif', '#1a1206', 'center');
+}
+
+// The Dragon Pearl: the glowing pearl between the two ramp mouths while
+// the mode runs, at (230, 288) — in the open band between the middle
+// bumper (230,255, bottom edge 277) and the dock label pill (top edge
+// 298), so it touches neither; the dock basin's top edge is 320. Bigger
+// and brighter (fix round 2026-12-10): r 17 (was 13, then 8.5), a
+// stronger pulsing gold glow, and a pulsing elliptical ARC over the top
+// connecting the two ramp mouths (118,330) and (342,330) through the
+// pearl — the arc is the top half of the ellipse centred at (230,330),
+// rx 112, ry 42, so it starts and ends exactly at the mouths and never
+// dips into the dock. At r 17 the pearl's white ring just kisses the
+// middle bumper's bottom edge and the dock pill's top edge; the ring is
+// what keeps the three apart at a glance. A single-line DRAGON PEARL
+// pill (drawDragonBanner, same gate) sits in the open lower-middle
+// band below the dock, so the mode reads at thumbnail size — 30 px tall,
+// clear of both culvert mouths (item 2).
+// Rendering only.
+function drawDragonPearl(ctx, game, t, frozen) {
+  const d = game.rules.dragon;
+  if (!d.active) return;
+  drawDragonBanner(ctx, t, frozen);
+  const px = 230;
+  const py = 288;
+  const pulse = frozen ? 0.5 : 0.5 + 0.5 * Math.sin(t * 4);
+  // Pulsing arc connecting the two ramp mouths through the pearl.
+  // Thick and bright (fix round 2026-12-10): it must read as the link
+  // between the mouths and the pearl, not a faint hairline.
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 217, 122, ${0.7 + 0.3 * pulse})`;
+  ctx.lineWidth = 6;
+  ctx.shadowColor = '#ffd97a';
+  ctx.shadowBlur = 16 + 10 * pulse;
+  ctx.beginPath();
+  ctx.ellipse(230, 330, 112, 42, 0, Math.PI, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+  // Glow.
+  ctx.save();
+  const glow = ctx.createRadialGradient(px, py, 2, px, py, 46 + 14 * pulse);
+  glow.addColorStop(0, `rgba(255, 225, 150, ${0.85 + 0.15 * pulse})`);
+  glow.addColorStop(1, 'rgba(255, 217, 122, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(px, py, 46 + 14 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+  // Pearl body: bright orb, r 17. A crisp white ring sets it apart
+  // from the gold bumpers (fix round 2026-12-10): the pearl sits just
+  // below the middle bumper, so without the ring the two gold orbs
+  // merge into one blob at 300 px.
+  ctx.shadowColor = '#ffd97a';
+  ctx.shadowBlur = 24 + 12 * pulse;
+  const pg = ctx.createRadialGradient(px - 5, py - 5, 1, px, py, 17);
+  pg.addColorStop(0, '#ffffff');
+  pg.addColorStop(0.55, '#ffe9a8');
+  pg.addColorStop(1, '#ffb347');
+  ctx.beginPath();
+  ctx.arc(px, py, 17, 0, Math.PI * 2);
+  ctx.fillStyle = pg;
+  ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(px, py, 17, 0, Math.PI * 2);
+  ctx.stroke();
+  // Sparkle cross, larger to match the bigger pearl.
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(px - 25, py);
+  ctx.lineTo(px - 11, py);
+  ctx.moveTo(px + 11, py);
+  ctx.lineTo(px + 25, py);
+  ctx.moveTo(px, py - 25);
+  ctx.lineTo(px, py - 11);
+  ctx.moveTo(px, py + 11);
+  ctx.lineTo(px, py + 25);
+  ctx.stroke();
 }
 
 // The DOCK (phase C): a circular basin in the open centre of the table.
@@ -1235,7 +1646,7 @@ function drawDock(ctx, table, game, t, frozen) {
   ctx.beginPath();
   ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
   ctx.strokeStyle = open ? C.teal : (r.festival ? C.gold : '#3a5a7a');
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 4;
   ctx.stroke();
   ctx.restore();
   // Locked balls, fanned inside the basin. During the Festival the three
@@ -1246,9 +1657,41 @@ function drawDock(ctx, table, game, t, frozen) {
     const a = -Math.PI / 2 + (i - 1) * 0.9;
     const bx = d.x + Math.cos(a) * 8;
     const by = d.y + Math.sin(a) * 8;
-    // Locked balls are the same polished steel as the ball in play.
-    steelBallBody(ctx, bx, by, 6);
-    steelBallShine(ctx, bx, by, 6);
+    // Locked balls are the same polished steel as the ball in play —
+    // drawn as true circles, counter-scaled like the ball in play (the
+    // table transform stretches x more than y).
+    const R = 6 * BALL_DRAW_SCALE;
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.scale(1 / TABLE_SX, 1 / TABLE_SY);
+    steelBallBody(ctx, 0, 0, R);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.scale(1 / TABLE_SX, 1 / TABLE_SY);
+    steelBallShine(ctx, 0, 0, R);
+    ctx.restore();
+  }
+  // Lock flash: an expanding ring + fading core glow for 0.6 s after a
+  // ball locks (sim.js lockBall stamps table._dockFlash, same pattern as
+  // the culvert flash). Teal while the dock is open, gold during the
+  // Festival. Frozen captures draw it mid-flight (f = 0.6).
+  const fl = table._dockFlash;
+  if (fl && (frozen || game.time - fl.at < 0.6)) {
+    const f = frozen ? 0.6 : Math.min(1, (game.time - fl.at) / 0.6);
+    const flashCol = r.festival ? '255, 217, 122' : '46, 196, 182';
+    const core = ctx.createRadialGradient(d.x, d.y, 2, d.x, d.y, d.r + 14);
+    core.addColorStop(0, `rgba(${flashCol},${0.4 * (1 - f)})`);
+    core.addColorStop(1, `rgba(${flashCol},0)`);
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, d.r + 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, d.r + 4 + f * 22, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(${flashCol},${0.9 * (1 - f)})`;
+    ctx.lineWidth = 4;
+    ctx.stroke();
   }
   // Label above the basin.
   const label = r.festival ? 'FESTIVAL' : open ? 'DOCK OPEN' : 'DOCK';
@@ -1292,7 +1735,7 @@ function drawCulverts(ctx, table, game, t, frozen) {
     ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
     ctx.strokeStyle = C.teal;
     ctx.globalAlpha = 0.55 + 0.35 * pulse;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 4;
     ctx.stroke();
     ctx.restore();
     // Grate bars.
@@ -1318,10 +1761,22 @@ function drawCulverts(ctx, table, game, t, frozen) {
 }
 
 function drawWalls(ctx, table) {
-  ctx.strokeStyle = C.rail;
-  ctx.lineWidth = 4;
+  // Thick dark border under every rail (Phase D step 1): a dark
+  // under-stroke (8) with the light rail (4) on top, so each wall reads
+  // as a light rail with a dark outline.
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#0a1428';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  for (const w of table.walls) {
+    if (w.tag) continue; // slingshots drawn separately
+    ctx.moveTo(w.ax, w.ay);
+    ctx.lineTo(w.bx, w.by);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = C.rail;
+  ctx.lineWidth = 4;
   ctx.beginPath();
   for (const w of table.walls) {
     if (w.tag) continue; // slingshots drawn separately
@@ -1348,7 +1803,12 @@ function drawBumpers(ctx, table, game) {
   // hit; the shot staging sets it to light the cluster in a frozen
   // capture). The old _bumperFlash mechanism was never set anywhere, so
   // the bumpers never flashed — this replaces it.
-  for (const b of table.bumpers) {
+  // A cold cap is not dead: a slow shimmer (each cap on its own phase)
+  // breathes on the specular highlight, so the cluster reads alive
+  // between hits without competing with the hit flash.
+  for (let bi = 0; bi < table.bumpers.length; bi++) {
+    const b = table.bumpers[bi];
+    const shimmer = 0.5 + 0.5 * Math.sin(game.time * 2 + bi * 2.1);
     const hot = b.flashUntil !== undefined && game.time < b.flashUntil;
     // Festival flare: during the Festival every bumper lantern burns
     // bright — a bigger glow plus a pulsing outer ring around each cap,
@@ -1411,34 +1871,119 @@ function drawBumpers(ctx, table, game) {
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
     ctx.strokeStyle = '#7a4a00';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 3;
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(b.x - 7, b.y - 9, 5, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = hot || fest
+      ? 'rgba(255,255,255,0.85)'
+      : `rgba(255,255,255,${0.45 + 0.4 * shimmer})`;
     ctx.fill();
   }
 }
 
 function drawTargets(ctx, table, t) {
-  for (const tg of table.targets) {
+  for (let ti = 0; ti < table.targets.length; ti++) {
+    const tg = table.targets[ti];
+    // Item 4: the end targets touch the dragon bodies. The Pier path
+    // passes ~12 px from L's centre and the Lighthouse path ~12 px from
+    // the final N's centre, while the body band is 30 px wide — the disc
+    // and the body genuinely overlap in space, so no small thinning can
+    // separate them (the sim positions stay exactly where they are).
+    // What moves is the DISPLAY: the two end discs are drawn 5 px away
+    // from the body (L right, final N left), with a thicker dark
+    // separation ring (r+6 instead of r+2.5) so the disc reads as distinct
+    // from the dragon body behind it, and the letter stays centred in the
+    // drawn disc, clear of the body edge. The 5 px offset is well inside
+    // the ball's visual overlap (ball r 12 + disc r 13), so a hit on the
+    // sim target still reads as a hit on the drawn disc.
+    const endShift = ti === 0 ? 5 : ti === table.targets.length - 1 ? -5 : 0;
+    const dx = tg.x + endShift;
+    const ring = endShift !== 0 ? 6 : 2.5;
+    // Thick dark outline under the target (Phase D step 1).
+    ctx.beginPath();
+    ctx.arc(dx, tg.y, tg.r + ring, 0, Math.PI * 2);
+    ctx.fillStyle = '#0a1428';
+    ctx.fill();
     ctx.save();
     if (tg.lit) {
       ctx.shadowColor = C.gold;
       ctx.shadowBlur = 16;
     }
     ctx.beginPath();
-    ctx.arc(tg.x, tg.y, tg.r, 0, Math.PI * 2);
+    ctx.arc(dx, tg.y, tg.r, 0, Math.PI * 2);
     ctx.fillStyle = tg.lit ? C.gold : '#3a2c12';
     ctx.fill();
     ctx.restore();
     ctx.beginPath();
-    ctx.arc(tg.x, tg.y, tg.r, 0, Math.PI * 2);
+    ctx.arc(dx, tg.y, tg.r, 0, Math.PI * 2);
     ctx.strokeStyle = tg.lit ? '#7a4a00' : '#8a6d2f';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 3;
     ctx.stroke();
-    text(ctx, tg.letter, tg.x, tg.y + 5, '800 12px system-ui, sans-serif', tg.lit ? '#1a1206' : '#c9a86a', 'center');
+    text(ctx, tg.letter, dx, tg.y + 5, '800 12px system-ui, sans-serif', tg.lit ? '#1a1206' : '#c9a86a', 'center');
   }
+}
+
+function drawRollovers(ctx, table, game) {
+  // Three lane sensors above the target row: a small ring + dot each.
+  // Unlit: dim slate; lit: gold with a glow. The lit state is read from
+  // game.rules.rollovers — the single source of truth — so a lit
+  // rollover shows in live play, not just in staged shots.
+  for (let i = 0; i < table.rollovers.length; i++) {
+    const ro = table.rollovers[i];
+    const lit = game.rules.rollovers[i];
+    ctx.save();
+    if (lit) {
+      ctx.shadowColor = C.gold;
+      ctx.shadowBlur = 12;
+    }
+    ctx.beginPath();
+    ctx.arc(ro.x, ro.y, ro.r, 0, Math.PI * 2);
+    ctx.fillStyle = lit ? C.gold : '#1c2c47';
+    ctx.fill();
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(ro.x, ro.y, ro.r, 0, Math.PI * 2);
+    ctx.strokeStyle = lit ? '#7a4a00' : C.line;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(ro.x, ro.y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = lit ? '#1a1206' : '#3a5a7a';
+    ctx.fill();
+  }
+}
+
+// The SPINNER (phase C step 4): a rotating bar in the left inlane.
+// The bar spins from the last pass (table.spinner.angle/spin, updated by
+// the sim); idle it rests horizontal. Gold/amber so it reads against the
+// dark inlane, with a bright hub dot at the pivot. Bigger and labelled
+// (fix round 2026-12-10): the bar is 30 px long (was 26) so it reads at
+// 300 px, and a SPINNER label sits to its right — clear of the bar at
+// every angle (the bar's tip reaches x 115; the label starts at x 128)
+// and clear of the CULVERT label above (y 425) and the slingshot below
+// (top corner y 463).
+function drawSpinner(ctx, table, game) {
+  const sp = table.spinner;
+  ctx.save();
+  ctx.translate(sp.x, sp.y);
+  ctx.rotate(sp.angle);
+  if (Math.abs(sp.spin) > 0.5) {
+    ctx.shadowColor = C.amber;
+    ctx.shadowBlur = 12;
+  }
+  ctx.fillStyle = '#ffb347';
+  rr(ctx, -15, -4, 30, 8, 4);
+  ctx.fill();
+  ctx.restore();
+  ctx.beginPath();
+  ctx.arc(sp.x, sp.y, 5, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffd97a';
+  ctx.fill();
+  ctx.strokeStyle = '#7a4a00';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  text(ctx, 'SPINNER', sp.x + 28, sp.y + 4, '800 10px system-ui, sans-serif', C.amber, 'left');
 }
 
 function drawSlings(ctx, table) {
@@ -1455,6 +2000,11 @@ function drawSlings(ctx, table) {
     ctx.lineTo(d.pts[1][0], d.pts[1][1]);
     ctx.lineTo(d.pts[2][0], d.pts[2][1]);
     ctx.closePath();
+    // Thick dark outline under the sling (Phase D step 1): the dark
+    // stroke's outer half stays visible around the filled triangle.
+    ctx.strokeStyle = '#0a1428';
+    ctx.lineWidth = 7;
+    ctx.stroke();
     ctx.fillStyle = '#274b73';
     ctx.fill();
     ctx.strokeStyle = C.rail;
@@ -1519,6 +2069,15 @@ function drawFlippers(ctx, table) {
     ctx.strokeStyle = '#5a6b80';
     ctx.lineWidth = 2;
     ctx.stroke();
+    // Thick dark outline under the flipper (Phase D step 1): the dark
+    // under-stroke (15) with the gold flipper (11) on top.
+    ctx.beginPath();
+    ctx.moveTo(f.pivot.x, f.pivot.y);
+    ctx.lineTo(tx, ty);
+    ctx.strokeStyle = '#0a1428';
+    ctx.lineWidth = 15;
+    ctx.lineCap = 'round';
+    ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(f.pivot.x, f.pivot.y);
     ctx.lineTo(tx, ty);
@@ -1532,6 +2091,28 @@ function drawFlippers(ctx, table) {
     ctx.strokeStyle = '#8a5a00';
     ctx.lineWidth = 2;
     ctx.stroke();
+  }
+}
+
+// Level-up particles: small gold light dots bursting from one point
+// (rank-up at the dock, pearl catch at the pearl) and fading over ~1 s.
+// Purely time-based rendering — each particle's position is computed from
+// its age, so nothing mutates per frame and frozen captures are
+// deterministic. Spawned from main.js pumpRuleSounds; never touches the
+// HUD, the physics or the scoring.
+function drawParticles(ctx, game) {
+  const ps = game.particles;
+  if (!ps || !ps.length) return;
+  for (const p of ps) {
+    const age = game.time - p.born;
+    if (age < 0 || age > p.life) continue;
+    const f = age / p.life;
+    const x = p.x + p.vx * age;
+    const y = p.y + p.vy * age + 26 * age * age; // slight gravity droop
+    ctx.beginPath();
+    ctx.arc(x, y, 3.2 * (1 - f * 0.5), 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 217, 122, ${(1 - f) * 0.95})`;
+    ctx.fill();
   }
 }
 
@@ -1557,12 +2138,21 @@ function drawBalls(ctx, game) {
     // Trail (only while the chain is alive — the TIDE light trail).
     // Brighter and larger than the first version so the ball's path reads
     // at contact-sheet size.
+    // Rendered radius (round 3 polish, 2026-12-10): the ball is drawn
+    // 2 px larger than its physics radius (r 10 -> 12 on screen) with a
+    // stronger glow, so it reads at 300 px contact-sheet size — the ball
+    // was the smallest element in every frame. The collision radius never
+    // changes: flipper gap, culvert mouths, ramp entries and target gaps
+    // are untouched (a physics r of 12 would wedge between the targets,
+    // whose gap is 22 px). A 2 px visual overshoot at contact is
+    // imperceptible; the glow + trail do most of the work.
+    const rr = ball.r + 2;
     if (game.rules.chain >= 2 && ball.trail.length > 1) {
       for (let i = 0; i < ball.trail.length; i++) {
         const p = ball.trail[i];
         const a = (i / ball.trail.length) * 0.7;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, ball.r * (0.5 + 0.7 * (i / ball.trail.length)), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, rr * (0.5 + 0.7 * (i / ball.trail.length)), 0, Math.PI * 2);
         ctx.fillStyle = game.rules.mult >= 3
           ? `rgba(255, 90, 60, ${a})`
           : `rgba(255, 179, 71, ${a})`;
@@ -1572,7 +2162,7 @@ function drawBalls(ctx, game) {
     // Shadow on the table (stays put while the ball rides a ramp, raised).
     const z = ball.z || 0;
     ctx.beginPath();
-    ctx.ellipse(ball.x + 5, ball.y + 7, ball.r * 0.9, ball.r * 0.55, 0, 0, Math.PI * 2);
+    ctx.ellipse(ball.x + 5, ball.y + 7, rr * 0.9, rr * 0.55, 0, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fill();
     // Ball, with a soft glow halo so it reads at contact-sheet size
@@ -1585,26 +2175,40 @@ function drawBalls(ctx, game) {
     // Festival halo: a soft gold glow disc + a bright ring around each
     // live ball, so all three multiball balls read at a glance.
     if (game.rules.festival) {
-      const halo = ctx.createRadialGradient(bx, by, ball.r * 0.5, bx, by, ball.r + 20);
+      const halo = ctx.createRadialGradient(bx, by, rr * 0.5, bx, by, rr + 20);
       halo.addColorStop(0, 'rgba(255, 200, 100, 0.45)');
       halo.addColorStop(0.6, 'rgba(255, 170, 60, 0.18)');
       halo.addColorStop(1, 'rgba(255, 170, 60, 0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(bx, by, ball.r + 20, 0, Math.PI * 2);
+      ctx.arc(bx, by, rr + 20, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(bx, by, ball.r + 9, 0, Math.PI * 2);
+      ctx.arc(bx, by, rr + 9, 0, Math.PI * 2);
       ctx.strokeStyle = 'rgba(255, 217, 122, 0.9)';
       ctx.lineWidth = 2.5;
       ctx.stroke();
     }
+    // The ball itself is drawn as a TRUE CIRCLE: the table transform
+    // stretches x by TABLE_SX and y by TABLE_SY, so a plain arc would
+    // render as an ellipse. Counter-scale around the ball centre, then
+    // draw the steel ball at a screen radius of rr * BALL_DRAW_SCALE
+    // (the geometric mean of the two scales). The trail, shadow and
+    // Festival halo stay in table coordinates — they are motion blur
+    // and glow, and a mild stretch there is invisible.
+    const R = rr * BALL_DRAW_SCALE;
     ctx.save();
+    ctx.translate(bx, by);
+    ctx.scale(1 / TABLE_SX, 1 / TABLE_SY);
     ctx.shadowColor = game.rules.mult >= 3 ? 'rgba(255, 90, 60, 0.9)' : 'rgba(255, 200, 110, 0.9)';
-    ctx.shadowBlur = game.rules.festival ? 28 : (game.rules.mult >= 5 ? 20 : 12);
-    steelBallBody(ctx, bx, by, ball.r);
+    ctx.shadowBlur = game.rules.festival ? 28 : (game.rules.mult >= 5 ? 24 : 16);
+    steelBallBody(ctx, 0, 0, R);
     ctx.restore();
-    steelBallShine(ctx, bx, by, ball.r);
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.scale(1 / TABLE_SX, 1 / TABLE_SY);
+    steelBallShine(ctx, 0, 0, R);
+    ctx.restore();
   }
 }
 
@@ -1631,18 +2235,21 @@ function drawTicker(ctx, game, t, frozen) {
     items = recent.length ? recent : [
       'TIP: RAMP COMBOS RE-LIGHT THE KICKBACK',
       'TIP: BUMPERS DO NOT BUILD THE CHAIN',
+      'TIP: LIGHT ALL 3 ROLLOVERS FOR +50,000',
       'TIP: HOLD A FLIPPER TO CATCH THE BALL LIVE',
     ];
   }
   const msg = items.join('   •   ') + '   •   ';
-  ctx.font = '700 15px system-ui, sans-serif';
+  ctx.font = '700 14px system-ui, sans-serif';
   const w = ctx.measureText(msg).width;
   const off = frozen ? 0 : (t * 70) % (w || 1);
   ctx.fillStyle = C.gold;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  for (let x = -off; x < W; x += w) {
-    ctx.fillText(msg, x, H - 14);
+  // The ticker tiles from x=8, not x=0: the 4 px red bar at the left edge
+  // used to cover the first characters of the first item in frozen shots.
+  for (let x = 8 - off; x < W; x += w) {
+    ctx.fillText(msg, x, H - 12);
   }
   ctx.fillStyle = C.red;
   ctx.fillRect(0, H - TICKER_H, 4, TICKER_H);
@@ -1662,14 +2269,41 @@ function drawShotLabel(ctx, label) {
   text(ctx, label, W / 2, y + 23, '800 17px system-ui, sans-serif', C.gold, 'center');
 }
 
+// Title-screen guide cards (phase C step 3): three very short cards in
+// the free band below the controls — shoot the ramps, lock balls at the
+// dock, keep the TIDE chain alive. Each card is 300x124 at y 520-644;
+// nothing here overlaps the START button (y 360-414), the controls
+// (end ~496) or the BUILD stamp (y 690).
+function drawGuideCards(ctx) {
+  const cards = [
+    { x: 160, title: '1 · SHOOT THE RAMPS', lines: ['Pier (teal) and Lighthouse (red).', 'Two in a row re-light kickback.'] },
+    { x: 490, title: '2 · LOCK BALLS AT THE DOCK', lines: ['Light 4 lanterns to open it.', 'Lock 3 balls for the Festival.'] },
+    { x: 820, title: '3 · KEEP THE CHAIN ALIVE', lines: ['Targets, ramps and flipper shots', 'build TIDE x1 → x5. Bumpers don\u2019t.'] },
+  ];
+  for (const c of cards) {
+    ctx.fillStyle = C.panel;
+    rr(ctx, c.x, 520, 300, 124, 10);
+    ctx.fill();
+    ctx.strokeStyle = C.line;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    text(ctx, c.title, c.x + 16, 550, '800 15px system-ui, sans-serif', C.gold);
+    text(ctx, c.lines[0], c.x + 16, 582, '400 13px system-ui, sans-serif', C.text);
+    text(ctx, c.lines[1], c.x + 16, 604, '400 13px system-ui, sans-serif', C.text);
+  }
+}
+
 function drawOverlays(ctx, game, t, ui) {
   if (game.state === 'title') {
     ctx.fillStyle = 'rgba(4,8,18,0.72)';
     ctx.fillRect(0, 0, W, H);
-    text(ctx, 'LANTERN HARBOUR', 640, 250, '800 64px system-ui, sans-serif', C.gold, 'center');
-    text(ctx, 'P I N B A L L', 640, 292, '700 24px system-ui, sans-serif', C.text, 'center');
-    text(ctx, 'Light all 7 lanterns. Build the TIDE chain. Chase the score.', 640, 330, '400 18px system-ui, sans-serif', C.dim, 'center');
-    // Start button.
+    text(ctx, 'LANTERN HARBOUR', 640, 205, '800 64px system-ui, sans-serif', C.gold, 'center');
+    text(ctx, 'P I N B A L L', 640, 247, '700 24px system-ui, sans-serif', C.text, 'center');
+    // Tagline, prominent under the title.
+    text(ctx, 'Chain the Tide', 640, 292, 'italic 800 30px system-ui, sans-serif', C.gold, 'center');
+    text(ctx, 'Light all 7 lanterns. Build the TIDE chain. Chase the score.', 640, 328, '400 18px system-ui, sans-serif', C.dim, 'center');
+    // Start button (rect x 520-760, y 360-414 — the click target in
+    // main.js; nothing new may sit inside it).
     ctx.fillStyle = C.gold;
     rr(ctx, 520, 360, 240, 54, 12);
     ctx.fill();
@@ -1677,12 +2311,19 @@ function drawOverlays(ctx, game, t, ui) {
     text(ctx, 'Z / Shift — left flipper      / . / Shift — right flipper', 640, 444, '400 16px system-ui, sans-serif', C.text, 'center');
     text(ctx, 'Left / right click or touch a table half — flippers      SPACE — plunger', 640, 468, '400 16px system-ui, sans-serif', C.text, 'center');
     text(ctx, 'N / arrows — nudge      P — pause      or click START', 640, 492, '400 14px system-ui, sans-serif', C.dim, 'center');
+    // Three guide cards in the free band below the controls (y 520-644):
+    // clear of the START button (ends 414), the controls (end ~496) and
+    // the BUILD stamp (y 690).
+    drawGuideCards(ctx);
+    // Mute hint: the music-status indicator only appears after music
+    // starts, so the title must show the M hint before that.
+    text(ctx, 'M — MUTE MUSIC', 640, 668, '700 13px system-ui, sans-serif', C.dim, 'center');
     // Build stamp: the version a player is actually running. If the mouse
     // flippers still do not work, this stamp tells us whether the tab is
     // running the current build or a stale cached one. The letter comes
     // from ui.build in main.js (bumped with the cache-bust version); the
     // suffix names this build's theme.
-    text(ctx, `BUILD ${String(ui.build || '').toUpperCase()} — FESTIVAL GLOW`, 640, 690, '700 13px system-ui, sans-serif', C.dim, 'center');
+    text(ctx, `BUILD ${String(ui.build || '').toUpperCase()} — PHASE D`, 640, 690, '700 13px system-ui, sans-serif', C.dim, 'center');
   } else if (game.state === 'gameOver') {
     ctx.fillStyle = 'rgba(4,8,18,0.55)';
     ctx.fillRect(0, 0, W, H);

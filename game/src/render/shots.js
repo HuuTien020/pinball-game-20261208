@@ -3,13 +3,13 @@
 // (score, chain, lanterns, ball position) so the capture is repeatable and
 // the frame tells one clear story. No randomness, no animation time.
 // Phase C shots show the new features: the dock + ball lock (shot 1), the
-// culvert wormhole (shot 2), the Festival multiball (shot 3), and the
+// Dragon Pearl mode (shot 2), the Festival multiball (shot 3), and the
 // game-over frame with the Harbour rank (shot 4). The order is one game's
-// arc in ascending score: 128,500 → 215,000 → 342,000 → 486,250.
+// arc in ascending score: 128,500 → 232,000 → 342,000 → 812,000.
 
-import { createGame, startGame } from '../sim/sim.js?v=20261209h';
-import { pointAt } from '../sim/table.js?v=20261209h';
-import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261209h';
+import { createGame, startGame } from '../sim/sim.js?v=20261209m';
+import { pointAt } from '../sim/table.js?v=20261209m';
+import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261209m';
 
 function baseGame() {
   const game = createGame(null);
@@ -72,6 +72,8 @@ export function shot1() {
   for (let i = 0; i < 4; i++) game.table.targets[i].lit = true;
   game.rules.dockOpen = true;
   game.rules.lockedBalls = 1;
+  // The lock just happened: the dock flash ring + glow show mid-flight.
+  game.table._dockFlash = { at: game.time };
   // Raise the left flipper and rest the ball on it (live catch). The ball
   // centre sits one ball radius + flipper half-thickness off the flipper
   // surface, 45 px out from the pivot along the raised flipper.
@@ -95,8 +97,8 @@ export function shot1() {
 // flipper; ball 2 falls mid-table. The dock is empty — the three locked
 // balls were released to start the Festival.
 // (Was shot 2 before the reorder: the 4 screenshots now tell one game's
-// arc in ascending score — 128,500 → 215,000 → 342,000 → 486,250 — so the
-// Festival frame is shot 3 and the culvert frame is shot 2.)
+// arc in ascending score — 128,500 → 232,000 → 342,000 → 812,000 — so the
+// Festival frame is shot 3 and the Dragon Pearl frame is shot 2.)
 export function shot3() {
   const game = baseGame();
   startGame(game);
@@ -144,52 +146,66 @@ export function shot3() {
   return { game, label: 'LANTERN FESTIVAL — 3 BALLS, x2 POINTS' };
 }
 
-// Shot 2 — the wormhole moment: the ball has just popped out of the right
-// culvert mouth (300, 430) and is flying down-right, TIDE x3, 3 lanterns
-// lit. The dot-matrix reads "1 MORE TARGET TO OPEN THE DOCK", so the
-// frame teaches the dock while showing the culvert. The ball sits right
-// of the CULVERT label and above the right slingshot, so ball, flash ring
-// and label read separately.
-// (Was shot 3 before the reorder — see shot 3's comment.)
+// Shot 2 — DRAGON PEARL mode: a Rally just summoned the pearl, the Pier
+// ramp is already shot (its pip filled), 14 s left on the countdown, and
+// the Lighthouse ramp is still needed. Both dragons glow, the pearl hangs
+// between the ramp mouths, the top-bar pill reads "DRAGON PEARL 14s" and
+// the dot-matrix names the ramp still needed + seconds left. The ball is
+// caught live on the RAISED RIGHT flipper (shot 1 used the left one),
+// clear of the pearl and of the CULVERT label. Score 232,000 sits between
+// shot 1 (128,500) and shot 3 (342,000).
+// Staging is a legal mid-mode snapshot: the Rally (15 s) expired while
+// the Pearl window (30 s) still runs, so rampCombo stays 3 with
+// rallyActive false; the dock is open (4 lanterns) with 0 locks; the
+// chain (6 hits, x3) is untouched by the mode, as the rules require.
 export function shot2() {
   const game = baseGame();
   startGame(game);
   game.state = 'playing'; // mid-game, not serving
-  game.rules.score = 215000;
+  game.rules.time = 20;
+  game.rules.score = 232000;
   game.rules.ballsLeft = 2;
   game.rules.chain = 6;
   game.rules.chainTimer = 5;
   game.rules.mult = 3;
   game.rules.rank = 1; // Mate (150,000)
-  game.rules.lanterns = [true, true, true, false, false, false, false];
-  for (let i = 0; i < 3; i++) game.table.targets[i].lit = true;
-  // The ball just exited the right culvert mouth (300, 430): position
-  // just past it, moving down-right, with a trail from the mouth. It sits
-  // clear of the CULVERT label below the mouth (label baseline y~460)
-  // and above the right slingshot face, so the ball and the flash ring
-  // read separately.
-  const ball = setBall(game, 340, 458, 190, 320, trailFor(300, 430, 340, 458, 8));
-  ball.culvertCool = 0.8;
-  game.table._culvertFlash = { x: 300, y: 430, at: game.time };
+  game.rules.lanterns = [true, true, true, true, false, false, false];
+  for (let i = 0; i < 4; i++) game.table.targets[i].lit = true;
+  game.rules.dockOpen = true;
+  game.rules.lockedBalls = 0;
+  game.rules.rampCombo = 3;
+  game.rules.rallyActive = false;
+  game.rules.dragon = { active: true, until: 34, pierHit: true, lightHit: false };
+  // Ball caught live on the raised RIGHT flipper — the mirror of shot 1's
+  // left-flipper catch (pivot (307,548), 45 px out along the raised
+  // flipper). Its trail comes from mid-table, clear of the pearl (230,288)
+  // and of the right culvert mouth/label (300,430).
+  const f = game.table.flippers[1];
+  f.angle = f.active;
+  f.target = f.active;
+  f.pressed = true;
+  setBall(game, 273, 516, 0, 0, trailFor(170, 380, 273, 516, 10));
   game.rules.events = [
-    { time: 0, text: 'CULVERT — IN ONE SIDE, OUT THE OTHER!', kind: 'culvert' },
-    { time: 0, text: 'CULVERT — +45,000', kind: 'culvert' },
-    { time: 0, text: 'TIDE x3 — CHAIN 6', kind: 'chain' },
+    { time: 20, text: 'RAMP RALLY — 15s, RAMPS x2!', kind: 'rally' },
+    { time: 20, text: 'DRAGON PEARL — SHOOT BOTH RAMPS IN 30s!', kind: 'dragon' },
+    { time: 20, text: 'PIER RAMP — +75,000', kind: 'ramp' },
+    { time: 20, text: 'TIDE x3 — CHAIN 6', kind: 'chain' },
   ];
-  return { game, label: 'CULVERT — BALL OUT THE OTHER SIDE' };
+  return { game, label: 'DRAGON PEARL — SHOOT LIGHTHOUSE — 14s' };
 }
 
-// Shot 4 — end of game: final score, HARBOUR RANK (PILOT at 486,250),
-// high-score table with the new entry highlighted, PLAY AGAIN. The table
-// behind is dimmed, overlay alpha 0.55.
+// Shot 4 — end of game: final score, HARBOUR RANK (HARBOUR MASTER at
+// 812,000), high-score table with the new entry highlighted, PLAY AGAIN.
+// The table behind is dimmed, overlay alpha 0.55. The panel top (y=167)
+// stays clear of the PIER/LIGHTHOUSE RAMP peak tags (screen y~118-142).
 export function shot4() {
   const game = baseGame();
   startGame(game);
-  game.rules.score = 486250;
-  game.rules.rank = 2; // Pilot (400,000)
-  game.finalScore = 486250;
+  game.rules.score = 812000;
+  game.rules.rank = 3; // Harbour Master (800,000)
+  game.finalScore = 812000;
   game.highs = [
-    { name: 'YOU', score: 486250 },
+    { name: 'YOU', score: 812000 },
     { name: 'LANTERN', score: 250000 },
     { name: 'HARBOUR', score: 180000 },
     { name: 'PIER', score: 120000 },
