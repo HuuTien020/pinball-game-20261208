@@ -114,6 +114,10 @@ export function shot3() {
   game.rules.dockOpen = true;
   game.rules.lockedBalls = 3;
   game.rules.festival = true;
+  Object.assign(game.rules.missions, {
+    lanterns: true, festival: true, tide5: true, dragon: true,
+    count: 4, saveGranted: true, extraGranted: true,
+  });
   game.rules.time = 2;
   game.rules.festivalSaveUntil = 6;
   // Ball 0 mid-ride on the Lighthouse Ramp (t=0.45 of the path): raised
@@ -176,6 +180,7 @@ export function shot2() {
   game.rules.rampCombo = 3;
   game.rules.rallyActive = false;
   game.rules.dragon = { active: true, until: 34, pierHit: true, lightHit: false };
+  Object.assign(game.rules.missions, { dragon: true, count: 1 });
   // Ball caught live on the raised RIGHT flipper — the mirror of shot 1's
   // left-flipper catch (pivot (307,548), 45 px out along the raised
   // flipper). Its trail comes from mid-table, clear of the pearl (230,288)
@@ -212,6 +217,10 @@ export function shot4() {
     { name: 'TIDE', score: 80000 },
   ];
   game.highRank = 0;
+  Object.assign(game.rules.missions, {
+    lanterns: true, festival: true, tide5: true, dragon: true, master: true,
+    count: 5, saveGranted: true, extraGranted: true,
+  });
   game.rules.ballsLeft = 0;
   game.balls = [];
   game.state = 'gameOver';

@@ -28,6 +28,14 @@ const ROLL_FRICTION = 0.18; // per second: the ball loses speed while rolling
 const FLIP_UP_SPEED = 13; // rad/s -> 52 deg in ~70 ms
 const FLIP_DOWN_SPEED = 9; // rad/s
 const FLIPPER_HALF = 5; // flipper half-thickness for collision
+// The flipper rubber absorbs part of the surface velocity before it
+// reaches the heavy ball. Calibrated 2026-12-11 with the overlap
+// push-out below (Tien's targets): rise from contact is ~47-68 px
+// near the hinge (t=0.25), ~94-124 px at the middle (t=0.5) and
+// ~105-120 px at the tip (t=0.9), incoming vy 0-600 px/s. The swing
+// itself stays 13 rad/s (~70 ms), so flipper feel/input timing is
+// unchanged; only the transferred impulse is scaled.
+const FLIPPER_TRANSFER = 0.65;
 const BUMPER_FIRE = 500; // fixed pop-bumper impulse (Space Cadet style:
 // a hard kick away from the cap, not a bounce)
 const SLING_FIRE = 280; // fixed slingshot impulse — deliberately gentler
@@ -383,6 +391,19 @@ function collideBallWalls(game, ball, p0x, p0y, p1x, p1y, dt) {
   // Contact position: the ball centre at first contact, pushed a hair out.
   let cx = p0x + (p1x - p0x) * hit.t + hit.nx * 0.2;
   let cy = p0y + (p1y - p0y) * hit.t + hit.ny * 0.2;
+  if (kind === 'flipper' && hit.t === 0) {
+    // Already overlapping the flipper at the start of the step (the
+    // swinging flipper swept into the ball): push the ball OUT to the
+    // collision surface. The old p0 + n*0.2 left the centre inside the
+    // 15 px collision capsule, so every step of the ~70 ms swing reset
+    // the position to the same spot — velocity looked launched while
+    // the ball stayed pinned, then slid into the drain (Tien's live
+    // playtest, diagnosed 2026-12-11; hinge/middle rise was 3-33 px).
+    const seg = flipperSegment(ref.flipper, ref.angle);
+    const closest = closestOnSegment(p0x, p0y, seg.ax, seg.ay, seg.bx, seg.by);
+    cx = closest.x + hit.nx * (r + FLIPPER_HALF + 0.2);
+    cy = closest.y + hit.ny * (r + FLIPPER_HALF + 0.2);
+  }
   let vx = ball.vx;
   let vy = ball.vy;
   if (kind === 'flipper') {
@@ -392,8 +413,8 @@ function collideBallWalls(game, ball, p0x, p0y, p1x, p1y, dt) {
     const dx = c.x - f.pivot.x;
     const dy = c.y - f.pivot.y;
     const d = Math.hypot(dx, dy);
-    const svx = -Math.sin(ref.angle) * f.omega * d;
-    const svy = Math.cos(ref.angle) * f.omega * d;
+    const svx = -Math.sin(ref.angle) * f.omega * d * FLIPPER_TRANSFER;
+    const svy = Math.cos(ref.angle) * f.omega * d * FLIPPER_TRANSFER;
     const rvx = vx - svx;
     const rvy = vy - svy;
     const r = reflect(rvx, rvy, hit.nx, hit.ny, WALL_REST);

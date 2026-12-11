@@ -198,19 +198,24 @@ export function createRenderer3D(canvas2d) {
   scene.add(table);
 
   // Texture re-render accounting (read by main.js / tests).
-  const stats = { texRenders: 0, texSkips: 0 };
+  const stats = { texRenders: 0, texSkips: 0, texDeferred: 0, ballRenderRadius: 12 };
   let lastSig = null;
+  let lastTexRenderAt = 0;
+  let lastFlipperAngles = null;
   // Test hook (?texevery=1): re-render the texture every frame, like the
   // A-gate did — used to measure what the signature optimisation saves.
   const TEX_EVERY = typeof location !== 'undefined'
     && new URLSearchParams(location.search).get('texevery') === '1';
-  // A short signature of everything visible in the table texture. The
-  // 250 ms time bucket keeps the pulses (dragon glow, dock glow,
-  // culvert pulse, Festival rays/lights/particles, bumper flash) alive
-  // at 4 Hz while the table is otherwise static — re-rendering 4x/s
-  // instead of 60x/s. Balls, flippers and particles are NOT in the
-  // texture (they are 3D objects / skipped), so they never force a
-  // re-render. Score, rank and the ticker are HUD, not texture.
+  // A short signature of everything visible in the table texture.
+  // TIDE chain/multiplier are deliberately NOT in it: every flipper
+  // shot changes the chain, so including it forced a full texture
+  // redraw + ~5.7 MB re-upload on the exact flipper-contact frame
+  // (Tien's live-play lag / invisible ball, diagnosed 2026-12-11).
+  // Chain and multiplier are HUD/panel information, not table art.
+  // The spinner is coarsely quantized and the pulse bucket is 2 Hz;
+  // renderTexture additionally caps redraws at ~10/s and defers them
+  // while a flipper is swinging. Balls, flippers and particles are
+  // NOT in the texture (they are 3D objects / skipped).
   function tableSignature(game, t) {
     const r = game.rules;
     const tb = game.table;
@@ -220,25 +225,52 @@ export function createRenderer3D(canvas2d) {
       r.lanterns.join(''),
       tb.targets.map((tg) => (tg.lit ? 1 : 0)).join(''),
       r.rollovers.join(''),
-      r.mult, r.chain,
       r.dockOpen ? 1 : 0, r.lockedBalls, r.festival ? 1 : 0,
       r.rallyActive ? 1 : 0, r.kickbackArmed ? 1 : 0, r.rampCombo,
       dg.active ? 1 : 0, dg.pierHit ? 1 : 0, dg.lightHit ? 1 : 0,
       dragonSec, dg.lastCatch || '',
       tb.bumpers.map((b) => (b.flashUntil !== undefined && game.time < b.flashUntil) ? 1 : 0).join(''),
-      Math.round(tb.spinner.angle * 10),
+      Math.round(tb.spinner.angle * 2),
       game.state,
       Math.round(game.plungerPower * 20), game.plungerHeld ? 1 : 0,
-      Math.floor(t * 4),
+      Math.floor(t * 2),
     ].join('|');
   }
   function renderTexture(game, ui, t) {
+    // A flipper that moved since the previous rendered frame counts
+    // as swinging even if it has already settled by render time (a
+    // whole 70 ms swing can fit inside one slow frame). A held
+    // flipper counts too: contact can happen on the raised flipper.
+    // Track this before the signature check so a swing with no table
+    // change still updates the baseline.
+    const flipperAngles = game.table.flippers.map((f) => f.angle);
+    const flipperMoved = lastFlipperAngles !== null && flipperAngles.some(
+      (angle, i) => Math.abs(angle - lastFlipperAngles[i]) > 0.001,
+    );
+    lastFlipperAngles = flipperAngles;
     const sig = tableSignature(game, t);
     if (sig === lastSig && !TEX_EVERY) {
       stats.texSkips += 1;
       return;
     }
+    if (!ui.frozen && !TEX_EVERY && lastTexRenderAt) {
+      const now = performance.now();
+      const sinceRender = now - lastTexRenderAt;
+      const flipperActive = flipperMoved || game.table.flippers.some(
+        (f) => Math.abs(f.omega) > 0.001 || f.pressed,
+      );
+      // Cap redraws at ~10/s (latest state wins: lastSig is left
+      // unchanged, so the next eligible frame draws the newest state),
+      // and never spend the flipper-contact frame on a redraw while a
+      // flipper is swinging or held. A 1000 ms starvation bound still
+      // lets a long sequence of flips refresh the table art.
+      if (sinceRender < 100 || (flipperActive && sinceRender < 1000)) {
+        stats.texDeferred += 1;
+        return;
+      }
+    }
     lastSig = sig;
+    lastTexRenderAt = performance.now();
     texCtx.save();
     // Bed fill (Tien 11:55 — black triangles at the table's bottom
     // corners): the playfield gradient in drawTable only fills the
@@ -376,15 +408,18 @@ export function createRenderer3D(canvas2d) {
   const flipperGeo = new THREE.BoxGeometry(flipperLen, 10, 13);
   flipperGeo.translate(flipperLen / 2, 0, 0);
   const flipperMat = new THREE.MeshStandardMaterial({
-    color: 0xff6b1a, metalness: 0.25, roughness: 0.4,
-    emissive: 0x903a00, emissiveIntensity: 0.5,
-    envMap: envTex, envMapIntensity: 0.7,
+    // Darker burnt orange: the previous 0xff6b1a under the key light +
+    // env map read as saturated yellow, the same brightness as the
+    // silver ball (diagnosed 2026-12-11). This reads orange.
+    color: 0xd94f04, metalness: 0.2, roughness: 0.45,
+    emissive: 0x5a1e00, emissiveIntensity: 0.35,
+    envMap: envTex, envMapIntensity: 0.45,
   });
   const capGeo = new THREE.CylinderGeometry(9, 9, 11, 24);
   const capMat = new THREE.MeshStandardMaterial({
-    color: 0xff6b1a, metalness: 0.25, roughness: 0.4,
-    emissive: 0x903a00, emissiveIntensity: 0.5,
-    envMap: envTex, envMapIntensity: 0.7,
+    color: 0xd94f04, metalness: 0.2, roughness: 0.45,
+    emissive: 0x5a1e00, emissiveIntensity: 0.35,
+    envMap: envTex, envMapIntensity: 0.45,
   });
   const flipperMeshes = [];
   const flipperCaps = [];
@@ -408,20 +443,67 @@ export function createRenderer3D(canvas2d) {
   // specular highlight and it reads as bright metal, clearly distinct
   // from the orange flippers by colour alone. A ball inside a culvert
   // is hidden (the 2D renderer hides it too — it is inside the pipe).
-  const ballGeo = new THREE.SphereGeometry(10, 32, 24);
+  // RENDER radius 12 (matching the 2D renderer's +20% enlargement);
+  // the sim collision radius BALL_R stays 10 — this is drawing only.
+  const ballGeo = new THREE.SphereGeometry(12, 32, 24);
   const ballMat = new THREE.MeshStandardMaterial({
     color: 0xd6dce2, metalness: 0.85, roughness: 0.12,
     emissive: 0x111418, emissiveIntensity: 0.3, envMap: envTex, envMapIntensity: 1.8,
   });
+  // Soft cyan-white halo under each ball + a short trail: the 2D
+  // renderer has glow/trail/shadow and a Festival halo, the 3D ball
+  // had none, so it was hard to track at flipper contact (especially
+  // among Festival's gold particles). Cyan-white, not gold, so the
+  // real ball cannot be confused with gold particle decoys.
+  function buildHaloTexture() {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const x = c.getContext('2d');
+    const g = x.createRadialGradient(64, 64, 4, 64, 64, 64);
+    g.addColorStop(0, 'rgba(220, 245, 255, 0.85)');
+    g.addColorStop(0.35, 'rgba(150, 220, 255, 0.38)');
+    g.addColorStop(1, 'rgba(120, 200, 255, 0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  const haloTex = buildHaloTexture();
   const ballMeshes = [];
+  const ballHalos = [];
+  const ballTrails = [];
+  const ballTrailHistory = [];
   function ensureBalls(n) {
     while (ballMeshes.length < n) {
       const m = new THREE.Mesh(ballGeo, ballMat);
       scene.add(m);
       ballMeshes.push(m);
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: haloTex, transparent: true, opacity: 0.5,
+        depthWrite: false,
+      }));
+      halo.scale.set(54, 54, 1);
+      scene.add(halo);
+      ballHalos.push(halo);
+      const positions = new Float32Array(10 * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setDrawRange(0, 0);
+      const trail = new THREE.Line(geo, new THREE.LineBasicMaterial({
+        color: 0x9fdcff, transparent: true, opacity: 0.55, depthWrite: false,
+      }));
+      scene.add(trail);
+      ballTrails.push(trail);
+      ballTrailHistory.push([]);
     }
     for (let i = 0; i < ballMeshes.length; i++) {
-      ballMeshes[i].visible = i < n;
+      const visible = i < n;
+      ballMeshes[i].visible = visible;
+      ballHalos[i].visible = visible;
+      ballTrails[i].visible = visible;
+      if (!visible) ballTrailHistory[i] = [];
     }
   }
 
@@ -458,12 +540,44 @@ export function createRenderer3D(canvas2d) {
       flipperCaps[i].position.set(f.pivot.x, 5.5, f.pivot.y);
     }
 
-    // 4) Balls follow the sim (hidden while inside a culvert).
+    // 4) Balls follow the sim (hidden while inside a culvert), each
+    // with its halo and short trail. Render-only: positions are read
+    // from the sim, never written back.
     const balls = game.balls || [];
     ensureBalls(balls.length);
+    const festival = !!game.rules.festival;
+    const nowMs = performance.now();
     for (let i = 0; i < balls.length; i++) {
-      ballMeshes[i].position.set(balls[i].x, 10, balls[i].y);
-      ballMeshes[i].visible = !balls[i].inCulvert;
+      const visible = !balls[i].inCulvert;
+      ballMeshes[i].position.set(balls[i].x, 12, balls[i].y);
+      ballMeshes[i].visible = visible;
+      ballHalos[i].position.set(balls[i].x, 3, balls[i].y);
+      ballHalos[i].visible = visible;
+      const haloScale = festival ? 74 : 54;
+      ballHalos[i].scale.set(haloScale, haloScale, 1);
+      ballHalos[i].material.opacity = festival ? 0.9 : 0.65;
+      // Trail history is render-local (the sim trail only fills while
+      // the TIDE chain is alive); ~140 ms of motion, max 10 points.
+      let history = ballTrailHistory[i];
+      if (!visible) {
+        history = ballTrailHistory[i] = [];
+      } else {
+        const lastPoint = history[history.length - 1];
+        if (lastPoint && Math.hypot(balls[i].x - lastPoint.x, balls[i].y - lastPoint.y) > 90) {
+          history = ballTrailHistory[i] = []; // teleport (serve/save/culvert)
+        }
+        if (!lastPoint || Math.hypot(balls[i].x - lastPoint.x, balls[i].y - lastPoint.y) > 3) {
+          history.push({ x: balls[i].x, y: balls[i].y, at: nowMs });
+        }
+        while (history.length && (nowMs - history[0].at > 140 || history.length > 10)) history.shift();
+      }
+      const attr = ballTrails[i].geometry.getAttribute('position');
+      for (let j = 0; j < history.length; j++) {
+        attr.setXYZ(j, history[j].x, 3, history[j].y);
+      }
+      attr.needsUpdate = true;
+      ballTrails[i].geometry.setDrawRange(0, history.length);
+      ballTrails[i].visible = visible && history.length > 1;
     }
 
     renderer.render(scene, camera);

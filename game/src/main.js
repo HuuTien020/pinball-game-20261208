@@ -36,7 +36,6 @@ const music = createMusic();
 let game;
 let shotLabel = null;
 let paused = false;
-let pointerMode = null;
 
 // ---- attract mode (demo self-play) + music state ----
 // Attract mode starts after ATTRACT_IDLE_MS with no input while the game
@@ -418,7 +417,13 @@ function checkScorePopups() {
   const score = game.rules.score;
   if (score > lastPopupScore && (game.state === 'playing' || game.state === 'ballEnd')) {
     const ball = game.balls[0];
-    spawnPopup(`+${(score - lastPopupScore).toLocaleString('en-US')}`, ball ? ball.x : 640, ball ? ball.y : 360, false);
+    // spawnPopup takes 1280x720 frame coords; the ball is in sim
+    // coords (460x600). Map sim -> frame (table rect x=360, y=46,
+    // sx=560/460, sy=636/600) and float above the ball. Passing raw
+    // sim coords put the popup ~430 px left of the ball.
+    const popupX = ball ? 360 + ball.x * (560 / 460) : 640;
+    const popupY = ball ? 46 + ball.y * (636 / 600) - 30 : 360;
+    spawnPopup(`+${(score - lastPopupScore).toLocaleString('en-US')}`, popupX, popupY, false);
   }
   if (game.rules.mult > lastPopupMult && game.state === 'playing') {
     spawnPopup(`TIDE ×${game.rules.mult}!`, 640, 200, true);
@@ -764,7 +769,109 @@ function updateMusicMode() {
   }
 }
 
-// Pointer handling on the canvas (plunger drag + buttons + nudge).
+// Pointer handling on the canvas (plunger drag + buttons).
+// Flipper sources are tracked per side in main.js so overlapping mouse
+// buttons, touch pointers and keys cannot release one another. This is
+// deliberately main.js-only: input.js still owns keyboard mapping and
+// the sim only sees the reconciled input.left/right state.
+//
+// Why not rely on pointerdown/pointerup alone? With one mouse button
+// held, pressing the other button produces pointermove (with the new
+// e.buttons bitmask), not a second pointerdown; releasing the first
+// likewise produces no pointerup. The old single-pointerMode handler
+// therefore never raised the second flipper and left the first stuck
+// raised (Tien's live-play mouse delay, diagnosed 2026-12-11). Mouse
+// state below is reconciled from e.buttons on every pointer event.
+const flipperSources = { left: new Set(), right: new Set() };
+const flipperPressAt = { left: 0, right: 0 };
+const flipperLatchUntil = { left: 0, right: 0 };
+const flipperLatchTimers = { left: 0, right: 0 };
+const pointerModes = new Map(); // touch/pen/plunger mode by pointerId
+let prevMouseButtons = 0;
+let suppressedMouseButtons = 0; // buttons that began as a wake/table click
+let plungerMouseButton = null;
+let pendingTableClick = false;
+let attractAtEventStart = false;
+
+function flipperDesired(side) {
+  return flipperSources[side].size > 0 || performance.now() < flipperLatchUntil[side];
+}
+function reconcileFlipper(side) {
+  const desired = flipperDesired(side);
+  if (input.input[side] === desired) return;
+  input.input[side] = desired;
+  hooks.onFlipper(side, desired);
+}
+function addFlipperSource(side, source) {
+  if (!flipperDesired(side)) flipperPressAt[side] = performance.now();
+  flipperSources[side].add(source);
+  reconcileFlipper(side);
+}
+function removeFlipperSource(side, source) {
+  if (!flipperSources[side].delete(source)) {
+    reconcileFlipper(side);
+    return;
+  }
+  if (flipperSources[side].size === 0) {
+    // A press shorter than the flipper's ~70 ms travel (including a
+    // press+release between two frames) still completes one flip.
+    const minUntil = flipperPressAt[side] + 80;
+    const now = performance.now();
+    if (now < minUntil) {
+      flipperLatchUntil[side] = minUntil;
+      clearTimeout(flipperLatchTimers[side]);
+      flipperLatchTimers[side] = setTimeout(() => {
+        flipperLatchUntil[side] = 0;
+        reconcileFlipper(side);
+      }, minUntil - now + 1);
+    }
+  }
+  reconcileFlipper(side);
+}
+function clearFlipperSources() {
+  for (const side of ['left', 'right']) {
+    flipperSources[side].clear();
+    flipperLatchUntil[side] = 0;
+    clearTimeout(flipperLatchTimers[side]);
+    reconcileFlipper(side);
+  }
+}
+
+// Keyboard sources are mirrored here only for source-aware release:
+// releasing the mouse must not drop a flipper still held by a key (and
+// vice versa). input.js remains the keyboard handler; these listeners
+// run after it and reconcile the union of all sources. The capture
+// listeners remember whether attract mode was active when the event
+// began, because input.js exits attract before the bubble listener.
+function keySide(e) {
+  const code = e.code || '';
+  const key = e.key || '';
+  if (code === 'KeyZ' || code === 'ShiftLeft' || key === 'z' || key === 'Z') return 'left';
+  if (
+    code === 'Slash' || code === 'Period' || code === 'ShiftRight' ||
+    code === 'NumpadDivide' || code === 'NumpadDecimal' || key === '/' || key === '.'
+  ) return 'right';
+  return null;
+}
+window.addEventListener('keydown', () => { attractAtEventStart = attract; }, true);
+window.addEventListener('keyup', () => { attractAtEventStart = attract; }, true);
+window.addEventListener('keydown', (e) => {
+  if (attractAtEventStart) {
+    clearFlipperSources();
+    return;
+  }
+  const side = keySide(e);
+  if (side) addFlipperSource(side, `key:${e.code || ''}|${e.key || ''}`);
+});
+window.addEventListener('keyup', (e) => {
+  if (attractAtEventStart) {
+    clearFlipperSources();
+    return;
+  }
+  const side = keySide(e);
+  if (side) removeFlipperSource(side, `key:${e.code || ''}|${e.key || ''}`);
+});
+
 function canvasPos(e) {
   const r = canvas.getBoundingClientRect();
   return {
@@ -781,9 +888,85 @@ function inLane(x, y) {
   const ey = 46 + 560 * (636 / 600);
   return x >= sx && x <= ex && y >= sy && y <= ey;
 }
+
+// Reconcile left/right mouse buttons from the e.buttons bitmask. This
+// runs on pointerdown, pointermove and pointerup, so a second button
+// pressed (or the first released) while the other is held is seen from
+// the changed bit even though no pointerdown/pointerup fires for it.
+function syncMouseButtons(e, p, initialDown) {
+  const buttons = e.buttons & 3; // bit 1 = left, bit 2 = right
+  const changed = buttons ^ prevMouseButtons;
+  // Releases first, then presses (a normal event changes one bit).
+  for (const button of [0, 2]) {
+    const bit = button === 0 ? 1 : 2;
+    if (!(changed & bit) || (buttons & bit)) continue;
+    suppressedMouseButtons &= ~bit;
+    if (plungerMouseButton === button) {
+      plungerMouseButton = null;
+      pointerModes.delete(e.pointerId);
+      hooks.onPlungerUp();
+    } else {
+      removeFlipperSource(button === 0 ? 'left' : 'right', `mouse:${button}`);
+    }
+  }
+  for (const button of [0, 2]) {
+    const bit = button === 0 ? 1 : 2;
+    if (!(changed & bit) || !(buttons & bit)) continue;
+    const side = button === 0 ? 'left' : 'right';
+    if (game.state === 'title' || game.state === 'gameOver') {
+      // A table click (START / PLAY AGAIN), not a flipper. It stays
+      // suppressed until released, even if the state changes meanwhile.
+      suppressedMouseButtons |= bit;
+      pendingTableClick = true;
+    } else if (
+      initialDown && prevMouseButtons === 0 && button === 0 &&
+      game.state === 'serving' && inLane(p.x, p.y)
+    ) {
+      // The lane keeps priority for a fresh left-button press.
+      plungerMouseButton = 0;
+      pointerModes.set(e.pointerId, 'plunger');
+      hooks.onPlungerDragStart(p.y);
+    } else {
+      // Mouse flippers work in serving/ballEnd as well as playing, so a
+      // button held into play is already flipping (keys always did).
+      addFlipperSource(side, `mouse:${button}`);
+    }
+  }
+  prevMouseButtons = buttons;
+  if (buttons === 0) suppressedMouseButtons = 0;
+}
+
+function wakeFromPointer(e) {
+  // Returns true when the event woke attract mode and was consumed.
+  if (!hooks.onInput()) return false;
+  clearFlipperSources();
+  pointerModes.clear();
+  plungerMouseButton = null;
+  pendingTableClick = false;
+  prevMouseButtons = e.pointerType === 'mouse' ? (e.buttons & 3) : 0;
+  suppressedMouseButtons = prevMouseButtons;
+  return true;
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   const p = canvasPos(e);
-  pointerMode = input.onPointerDown(p.x, p.y, game.state === 'serving' && inLane(p.x, p.y), e.button, e.pointerType);
+  if (wakeFromPointer(e)) {
+    // Capture so the matching release is observed and unsuppressed.
+  } else {
+    hooks.onFirstGesture();
+    if (e.pointerType === 'mouse') {
+      syncMouseButtons(e, p, true);
+    } else if (game.state === 'serving' && inLane(p.x, p.y)) {
+      pointerModes.set(e.pointerId, 'plunger');
+      hooks.onPlungerDragStart(p.y);
+    } else if (game.state === 'title' || game.state === 'gameOver') {
+      pointerModes.set(e.pointerId, 'table');
+    } else {
+      const side = p.x < 640 ? 'left' : 'right';
+      pointerModes.set(e.pointerId, `flipper-${side}`);
+      addFlipperSource(side, `pointer:${e.pointerId}`);
+    }
+  }
   try {
     canvas.setPointerCapture(e.pointerId);
   } catch {
@@ -796,29 +979,80 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointermove', (e) => {
   // A hover move with no button down is still player activity: it resets
   // the attract idle timer, and it wakes the game from attract mode.
-  if (hooks.onInput()) return;
-  if (!pointerMode) return;
+  if (wakeFromPointer(e)) return;
   const p = canvasPos(e);
-  input.onPointerMove(p.y, pointerMode);
+  if (e.pointerType === 'mouse' && (e.buttons & 3) !== prevMouseButtons) {
+    // The overlap transition: second button down / first button up
+    // while the other is held arrives here, not as down/up.
+    hooks.onFirstGesture();
+    syncMouseButtons(e, p, false);
+  }
+  if (pointerModes.get(e.pointerId) === 'plunger') hooks.onPlungerDrag(p.y);
 });
 canvas.addEventListener('pointerup', (e) => {
   const p = canvasPos(e);
-  input.onPointerUp(p.x, p.y, pointerMode);
-  pointerMode = null;
+  if (wakeFromPointer(e)) return;
+  if (e.pointerType === 'mouse') {
+    syncMouseButtons(e, p, false);
+    if (prevMouseButtons === 0 && pendingTableClick) {
+      pendingTableClick = false;
+      hooks.onTableClick(p.x, p.y);
+    }
+    return;
+  }
+  const mode = pointerModes.get(e.pointerId);
+  pointerModes.delete(e.pointerId);
+  if (mode === 'plunger') hooks.onPlungerUp();
+  else if (mode === 'flipper-left') removeFlipperSource('left', `pointer:${e.pointerId}`);
+  else if (mode === 'flipper-right') removeFlipperSource('right', `pointer:${e.pointerId}`);
+  else hooks.onTableClick(p.x, p.y);
 });
-// A cancelled pointer (or one whose capture is lost) must never leave a
-// flipper held up — release it the same way as a pointerup.
-canvas.addEventListener('pointercancel', (e) => {
-  input.onPointerCancel(pointerMode);
-  pointerMode = null;
-});
+// A cancelled pointer (or one whose capture is lost while still held)
+// must never leave a flipper held up.
+function cancelPointer(e) {
+  if (wakeFromPointer(e)) return;
+  if (e.pointerType === 'mouse') {
+    for (const button of [0, 2]) {
+      if (plungerMouseButton === button) {
+        plungerMouseButton = null;
+        hooks.onPlungerUp();
+      } else {
+        removeFlipperSource(button === 0 ? 'left' : 'right', `mouse:${button}`);
+      }
+    }
+    prevMouseButtons = 0;
+    suppressedMouseButtons = 0;
+    pendingTableClick = false;
+    pointerModes.delete(e.pointerId);
+    return;
+  }
+  const mode = pointerModes.get(e.pointerId);
+  pointerModes.delete(e.pointerId);
+  if (mode === 'plunger') hooks.onPlungerUp();
+  else if (mode === 'flipper-left') removeFlipperSource('left', `pointer:${e.pointerId}`);
+  else if (mode === 'flipper-right') removeFlipperSource('right', `pointer:${e.pointerId}`);
+}
+canvas.addEventListener('pointercancel', cancelPointer);
 canvas.addEventListener('lostpointercapture', (e) => {
-  input.onPointerCancel(pointerMode);
-  pointerMode = null;
+  // This also fires after every normal pointerup; only treat it as a
+  // cancel when something is still held.
+  if (e.pointerType === 'mouse') {
+    if (prevMouseButtons !== 0) cancelPointer(e);
+  } else if (pointerModes.has(e.pointerId)) {
+    cancelPointer(e);
+  }
 });
 // Losing the window (Alt-Tab, clicking outside) releases every held
 // control so nothing stays stuck on return.
-window.addEventListener('blur', () => input.onBlur());
+window.addEventListener('blur', () => {
+  input.onBlur();
+  clearFlipperSources();
+  pointerModes.clear();
+  prevMouseButtons = 0;
+  suppressedMouseButtons = 0;
+  plungerMouseButton = null;
+  pendingTableClick = false;
+});
 
 // ---- frame loop: fixed timestep, 4 substeps per 60 fps frame ----
 // The sim is decoupled from the render rate: it advances by wall-clock
