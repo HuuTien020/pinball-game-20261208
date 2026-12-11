@@ -43,7 +43,7 @@ async function main() {
   await page.goto(URL, { waitUntil: 'load' });
   await page.waitForTimeout(1200);
   const build = await page.evaluate(() => window.__build);
-  console.log(`build: ${build} (expect 20261209m)`);
+  console.log(`build: ${build} (expect 20261211a)`);
 
   const report = {
     build,

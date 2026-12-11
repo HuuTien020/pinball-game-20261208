@@ -5,7 +5,7 @@
 // The renderer only reads the simulation state; it never mutates it, so a
 // future 3D renderer can read the same state. In frozen (screenshot) mode
 // every animation uses a fixed time so captures are deterministic.
-import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261209m';
+import { nextObjective, RANKS, rankProgress } from '../sim/rules.js?v=20261211a';
 
 const W = 1280;
 const H = 720;
@@ -2040,7 +2040,16 @@ function drawSpinner(ctx, table, game) {
   ctx.strokeStyle = '#7a4a00';
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  text(ctx, 'SPINNER', sp.x + 28, sp.y + 4, '800 10px system-ui, sans-serif', C.amber, 'left');
+  // The label is hidden on the game-over screen (Tien, 2026-12-11):
+  // in table coords it sits at (128, 449), which lands just left of
+  // the PLAY AGAIN button — the panel/button covered 'INNER' and left
+  // a gold 'SP' fragment peeking out. The bar and hub stay (they read
+  // as table furniture behind the panel); only the text goes. The 3D
+  // texture signature includes game.state, so entering game-over
+  // re-renders the texture without the label.
+  if (game.state !== 'gameOver') {
+    text(ctx, 'SPINNER', sp.x + 28, sp.y + 4, '800 10px system-ui, sans-serif', C.amber, 'left');
+  }
 }
 
 function drawSlings(ctx, table) {

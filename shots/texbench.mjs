@@ -35,9 +35,9 @@ try {
   await page.goto(`http://localhost:${PORT}/index.html?shot=1`, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__shotReady === true, { timeout: 15000 });
   const res = await page.evaluate(async () => {
-    const { drawTable } = await import('/src/render/renderer.js?v=20261209m');
+    const { drawTable } = await import('/src/render/renderer.js?v=20261211a');
     const game = window.__game;
-    const ui = { time: 0, frozen: true, shotLabel: null, paused: false, build: '20261209m' };
+    const ui = { time: 0, frozen: true, shotLabel: null, paused: false, build: '20261211a' };
     function bench(w, h, tex3d, n) {
       const c = document.createElement('canvas');
       c.width = w; c.height = h;

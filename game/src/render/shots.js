@@ -5,11 +5,19 @@
 // Phase C shots show the new features: the dock + ball lock (shot 1), the
 // Dragon Pearl mode (shot 2), the Festival multiball (shot 3), and the
 // game-over frame with the Harbour rank (shot 4). The order is one game's
-// arc in ascending score: 128,500 → 232,000 → 342,000 → 812,000.
+// arc in ascending score: 141,500 → 263,500 → 418,500 → 847,500.
+// These are STAGED frozen states, not organic play captures (the README
+// says so) — but every staged state is legal/reachable under the rules:
+// score, rank, chain/mult, lanterns, locks, balls left and Port Mission
+// ticks are mutually consistent (Tien, 2026-12-11). In particular a
+// mission ticks only on completion: shot 2's Dragon Pearl is still
+// running, so DRAGON PEARL is unticked there; shot 3 shows 6 lanterns
+// lit, never 7 (the 7th resets the set at once, so all-7-lit is not a
+// reachable steady state).
 
-import { createGame, startGame } from '../sim/sim.js?v=20261209m';
-import { pointAt } from '../sim/table.js?v=20261209m';
-import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261209m';
+import { createGame, startGame } from '../sim/sim.js?v=20261211a';
+import { pointAt } from '../sim/table.js?v=20261211a';
+import { DEFAULT_HIGHS } from '../sim/rules.js?v=20261211a';
 
 function baseGame() {
   const game = createGame(null);
@@ -61,7 +69,7 @@ export function shot1() {
   const game = baseGame();
   startGame(game);
   game.state = 'playing'; // mid-game, not serving: no plunger bar, no skill objective
-  game.rules.score = 128500;
+  game.rules.score = 141500; // Deckhand (Mate at 150,000)
   game.rules.ballsLeft = 2;
   game.rules.chain = 7;
   game.rules.chainTimer = 5;
@@ -72,6 +80,10 @@ export function shot1() {
   for (let i = 0; i < 4; i++) game.table.targets[i].lit = true;
   game.rules.dockOpen = true;
   game.rules.lockedBalls = 1;
+  // Port Missions 0/6: only the Pier ramp has been shot this game
+  // (rampCombo 1), chain x3 (not x5), 4 lanterns (not 7), no Festival,
+  // no pearl catch, Deckhand rank — nothing has completed yet.
+  game.rules.missions.rampsHit.pier = true;
   // The lock just happened: the dock flash ring + glow show mid-flight.
   game.table._dockFlash = { at: game.time };
   // Raise the left flipper and rest the ball on it (live catch). The ball
@@ -92,34 +104,45 @@ export function shot1() {
 }
 
 // Shot 3 — LANTERN FESTIVAL multiball: 3 balls on the table, x2 points,
-// chain x5, all 7 lanterns lit. Ball 0 rides the Lighthouse Ramp (raised,
+// chain x5, 6 lanterns lit (never 7: lighting the 7th pays the bonus and
+// resets the set immediately, so all-7-lit cannot be a live frame; the
+// 7 LANTERNS mission tick below is from an earlier completed set).
+// Ball 0 rides the Lighthouse Ramp (raised,
 // its shadow on the path below it); ball 1 is caught live on the left
 // flipper; ball 2 falls mid-table. The dock is empty — the three locked
 // balls were released to start the Festival.
 // (Was shot 2 before the reorder: the 4 screenshots now tell one game's
-// arc in ascending score — 128,500 → 232,000 → 342,000 → 812,000 — so the
+// arc in ascending score — 141,500 → 263,500 → 418,500 → 847,500 — so the
 // Festival frame is shot 3 and the Dragon Pearl frame is shot 2.)
 export function shot3() {
   const game = baseGame();
   startGame(game);
   game.state = 'playing'; // mid-game, not serving
-  game.rules.score = 342000;
-  game.rules.ballsLeft = 1;
+  game.rules.score = 418500;
+  // ballsLeft 2: the 4-mission extra ball has been granted (below), and
+  // Festival drains do not cost a ball, so the count cannot be 1 here.
+  game.rules.ballsLeft = 2;
   game.rules.chain = 10;
   game.rules.chainTimer = 5.5;
   game.rules.mult = 5;
-  game.rules.rank = 1; // Mate (150,000)
-  game.rules.lanterns = [true, true, true, true, true, true, true];
-  for (let i = 0; i < 7; i++) game.table.targets[i].lit = true;
+  game.rules.rank = 2; // Pilot (400,000)
+  game.rules.lanterns = [true, true, true, true, true, true, false];
+  for (let i = 0; i < 6; i++) game.table.targets[i].lit = true;
   game.rules.dockOpen = true;
-  game.rules.lockedBalls = 3;
+  game.rules.lockedBalls = 3; // stays 3 while the Festival runs
   game.rules.festival = true;
+  // Port Missions 4/6, each completed: 7 LANTERNS (an earlier set),
+  // FESTIVAL (3rd lock), BOTH RAMPS (each shot this game), TIDE x5
+  // (chain 10). DRAGON PEARL is unticked — no pearl has been caught —
+  // and HARBOUR MASTER needs 800,000. 4 missions => ball save and the
+  // extra ball already granted; Master Tide (6) not yet.
   Object.assign(game.rules.missions, {
-    lanterns: true, festival: true, tide5: true, dragon: true,
+    lanterns: true, festival: true, ramps: true, tide5: true,
     count: 4, saveGranted: true, extraGranted: true,
   });
-  game.rules.time = 2;
-  game.rules.festivalSaveUntil = 6;
+  game.rules.missions.rampsHit = { pier: true, light: true };
+  game.rules.time = 48;
+  game.rules.festivalSaveUntil = 50; // opening ball save, 2 s left
   // Ball 0 mid-ride on the Lighthouse Ramp (t=0.45 of the path): raised
   // (z peaks mid-ride) with a curved trail sampled along the path behind it.
   const ramp = game.table.ramps[1];
@@ -143,9 +166,9 @@ export function shot3() {
   // Ball 2 falling mid-table, heading for the right flipper.
   addBall(game, 300, 430, 120, 260, trailFor(320, 300, 300, 430, 10));
   game.rules.events = [
-    { time: 0, text: 'BALL LOCKED IN THE DOCK — 3/3', kind: 'dock' },
-    { time: 0, text: 'LANTERN FESTIVAL — 3 BALLS, x2 POINTS!', kind: 'festival' },
-    { time: 0, text: 'TIDE x5 — CHAIN 10 — MAXIMUM', kind: 'chain' },
+    { time: 48, text: 'BALL LOCKED IN THE DOCK — 3/3', kind: 'dock' },
+    { time: 48, text: 'LANTERN FESTIVAL — 3 BALLS, x2 POINTS!', kind: 'festival' },
+    { time: 48, text: 'TIDE x5 — CHAIN 10', kind: 'chain' },
   ];
   return { game, label: 'LANTERN FESTIVAL — 3 BALLS, x2 POINTS' };
 }
@@ -156,8 +179,8 @@ export function shot3() {
 // between the ramp mouths, the top-bar pill reads "DRAGON PEARL 14s" and
 // the dot-matrix names the ramp still needed + seconds left. The ball is
 // caught live on the RAISED RIGHT flipper (shot 1 used the left one),
-// clear of the pearl and of the CULVERT label. Score 232,000 sits between
-// shot 1 (128,500) and shot 3 (342,000).
+// clear of the pearl and of the CULVERT label. Score 263,500 sits between
+// shot 1 (141,500) and shot 3 (418,500).
 // Staging is a legal mid-mode snapshot: the Rally (15 s) expired while
 // the Pearl window (30 s) still runs, so rampCombo stays 3 with
 // rallyActive false; the dock is open (4 lanterns) with 0 locks; the
@@ -167,7 +190,7 @@ export function shot2() {
   startGame(game);
   game.state = 'playing'; // mid-game, not serving
   game.rules.time = 20;
-  game.rules.score = 232000;
+  game.rules.score = 263500;
   game.rules.ballsLeft = 2;
   game.rules.chain = 6;
   game.rules.chainTimer = 5;
@@ -179,8 +202,20 @@ export function shot2() {
   game.rules.lockedBalls = 0;
   game.rules.rampCombo = 3;
   game.rules.rallyActive = false;
-  game.rules.dragon = { active: true, until: 34, pierHit: true, lightHit: false };
-  Object.assign(game.rules.missions, { dragon: true, count: 1 });
+  game.rules.rallyUsed = true; // the Rally ran and expired on this ball
+  // Mid-mode: 16 s of the 30 s window gone, Pier shot, Lighthouse still
+  // needed, 14 s left. rampHits/lastCatch included so the staged state
+  // is a complete, continuable rules state.
+  game.rules.dragon = {
+    active: true, until: 34, pierHit: true, lightHit: false,
+    rampHits: 1, lastCatch: null,
+  };
+  // Port Missions 1/6: BOTH RAMPS was completed earlier this game.
+  // DRAGON PEARL is deliberately UNTICKED — the mode is still running
+  // and a mission ticks only when the pearl is caught (Tien,
+  // 2026-12-11); 4 lanterns, no Festival, chain x3, Mate rank.
+  Object.assign(game.rules.missions, { ramps: true, count: 1 });
+  game.rules.missions.rampsHit = { pier: true, light: true };
   // Ball caught live on the raised RIGHT flipper — the mirror of shot 1's
   // left-flipper catch (pivot (307,548), 45 px out along the raised
   // flipper). Its trail comes from mid-table, clear of the pearl (230,288)
@@ -200,27 +235,34 @@ export function shot2() {
 }
 
 // Shot 4 — end of game: final score, HARBOUR RANK (HARBOUR MASTER at
-// 812,000), high-score table with the new entry highlighted, PLAY AGAIN.
+// 847,500), high-score table with the new entry highlighted, PLAY AGAIN.
 // The table behind is dimmed, overlay alpha 0.55. The panel top (y=167)
 // stays clear of the PIER/LIGHTHOUSE RAMP peak tags (screen y~118-142).
 export function shot4() {
   const game = baseGame();
   startGame(game);
-  game.rules.score = 812000;
+  game.rules.score = 847500;
   game.rules.rank = 3; // Harbour Master (800,000)
-  game.finalScore = 812000;
+  game.finalScore = 847500;
   game.highs = [
-    { name: 'YOU', score: 812000 },
+    { name: 'YOU', score: 847500 },
     { name: 'LANTERN', score: 250000 },
     { name: 'HARBOUR', score: 180000 },
     { name: 'PIER', score: 120000 },
     { name: 'TIDE', score: 80000 },
   ];
   game.highRank = 0;
+  // Port Missions 6/6 by game end (the list itself is hidden on the
+  // game-over screen): every mission completed during the game,
+  // including a caught Dragon Pearl and Harbour Master rank at
+  // 800,000. All three rewards were granted; Master Tide itself has
+  // expired (active false), as it is a 30 s mode.
   Object.assign(game.rules.missions, {
-    lanterns: true, festival: true, tide5: true, dragon: true, master: true,
-    count: 5, saveGranted: true, extraGranted: true,
+    lanterns: true, festival: true, ramps: true, tide5: true,
+    dragon: true, master: true,
+    count: 6, saveGranted: true, extraGranted: true, masterTideGranted: true,
   });
+  game.rules.missions.rampsHit = { pier: true, light: true };
   game.rules.ballsLeft = 0;
   game.balls = [];
   game.state = 'gameOver';

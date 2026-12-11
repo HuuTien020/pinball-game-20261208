@@ -7,7 +7,7 @@
 // unavailable, the caller falls back to the 2D table (ui.use3D stays
 // false). three.js r149 UMD is loaded as a classic script (window.THREE)
 // from game/vendor/three.min.js — no CDN.
-import { drawTable } from './renderer.js?v=20261209m';
+import { drawTable } from './renderer.js?v=20261211a';
 
 // Sim table size and its screen rect in the 1280x720 frame.
 const SIM_W = 460;

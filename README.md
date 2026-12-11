@@ -52,6 +52,20 @@ node serve.ts   # serves game/ at http://localhost:8080
 - **3 pop bumper lanterns, 2 slingshots, kickback outlanes, skill-shot
   plunger, 3 balls per game, high-score table.**
 
+## Screenshots
+
+The four screenshots in `screenshots/` are **staged, deterministic
+frozen states** (`game/src/render/shots.js`, opened as `?shot=1` …
+`?shot=4` and captured by `shots/capture.mjs`), not captures of
+organic play. Each frame is hand-placed so one feature reads clearly
+(dock lock, Dragon Pearl countdown, Festival multiball, game over),
+but every staged state is legal and reachable under the game rules:
+score, Harbour rank, TIDE chain/multiplier, lanterns, dock locks,
+balls left and Port Mission ticks are mutually consistent, and a
+mission is only shown ticked once it is completed (for example the
+Dragon Pearl mission is unticked while the mode is still running in
+shot 2). The scores shown are part of the staging.
+
 ## Layout
 
 ```

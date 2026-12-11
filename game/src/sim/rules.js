@@ -89,7 +89,11 @@ export const FESTIVAL_SAVE_SECONDS = 4; // ball save at Festival start
 //     pay double on top of TIDE, and the first dock lock pays the
 //     jackpot). The mission definitions are unchanged from the
 //     observation-only list: 7 lanterns, Festival, both ramps, TIDE x5,
-//     Dragon Pearl (mode starts), Harbour Master rank.
+//     Dragon Pearl, Harbour Master rank. Every mission ticks on
+//     COMPLETION, never on activation (Tien, 2026-12-11): the Dragon
+//     Pearl mission in particular ticks only when the pearl is caught
+//     (full, partial or single-ramp reward) — not when the mode starts,
+//     not on a zero-ramp timeout, not on a Festival cancel.
 export const MISSION_SAVE_SECONDS = 10;
 export const MASTER_TIDE_SECONDS = 30;
 export const MASTER_TIDE_JACKPOT = 250000;
@@ -388,7 +392,9 @@ export function tryStartDragon(rules) {
   rules.dragon.rampHits = 0;
   rules.dragon.lastCatch = null;
   pushEvent(rules, `DRAGON PEARL — SHOOT BOTH RAMPS IN ${DRAGON_SECONDS}s!`, 'dragon');
-  missionDone(rules, 'dragon');
+  // No mission tick here: starting the mode is not completing it. The
+  // DRAGON PEARL mission ticks in the catch functions below, when a
+  // pearl reward (full / partial / single) is actually earned.
   return true;
 }
 
@@ -398,6 +404,7 @@ function catchDragonPearl(rules) {
   rules.dragon.active = false;
   rules.dragon.lastCatch = 'full';
   const pts = addScore(rules, SCORE.pearl, true);
+  missionDone(rules, 'dragon'); // caught: the mission completes now
   pushEvent(rules, `DRAGON PEARL CAUGHT — +${pts.toLocaleString('en-US')}`, 'dragon');
   return pts;
 }
@@ -410,6 +417,7 @@ function catchDragonPearlPartial(rules) {
   rules.dragon.active = false;
   rules.dragon.lastCatch = 'partial';
   const pts = addScore(rules, SCORE.pearlPartial, true);
+  missionDone(rules, 'dragon'); // partial catch still completes it
   pushEvent(rules, `DRAGON PEARL — 2 RAMPS — +${pts.toLocaleString('en-US')}`, 'dragon');
   return pts;
 }
@@ -424,6 +432,7 @@ function catchDragonPearlSingle(rules) {
   rules.dragon.active = false;
   rules.dragon.lastCatch = 'single';
   const pts = addScore(rules, SCORE.pearlSingle, true);
+  missionDone(rules, 'dragon'); // single-ramp reward earned: completes it
   pushEvent(rules, `DRAGON PEARL — 1 RAMP — +${pts.toLocaleString('en-US')}`, 'dragon');
   return pts;
 }

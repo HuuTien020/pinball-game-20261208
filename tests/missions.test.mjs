@@ -1,7 +1,9 @@
 // missions.test.mjs — Port Missions with rewards (depth 2026-12-11).
-// Six missions track existing events only (definitions unchanged from
-// the observation-only list): 7 LANTERNS, FESTIVAL, BOTH RAMPS, TIDE x5,
-// DRAGON PEARL (mode starts), HARBOUR MASTER (rank 3). Rewards:
+// Six missions track existing events only: 7 LANTERNS (all 7 lit),
+// FESTIVAL (3rd lock starts it), BOTH RAMPS (each ramp shot once),
+// TIDE x5 (chain reaches x5), DRAGON PEARL (pearl CAUGHT — full,
+// partial or single-ramp reward; NOT when the mode starts, Tien
+// 2026-12-11), HARBOUR MASTER (rank 3, score >= 800,000). Rewards:
 //   2 missions -> ball save for 10 s
 //   4 missions -> extra ball (ballsLeft + 1)
 //   6 missions -> Master Tide mode for 30 s (all multiplied shots pay
@@ -62,8 +64,17 @@ function buildChain(r, n) {
   onRamp(r, 'Pier Ramp');
   onRamp(r, 'Pier Ramp');
   onRamp(r, 'Pier Ramp'); // Rally -> Dragon (no Festival running)
-  check('dragon mission latches when the Pearl mode starts', r.missions.dragon && r.missions.count === 1,
-    `count=${r.missions.count}`);
+  check('dragon mission does NOT latch when the Pearl mode starts',
+    r.dragon.active && !r.missions.dragon && r.missions.count === 0,
+    `active=${r.dragon.active} count=${r.missions.count}`);
+  onRamp(r, 'Pier Ramp'); // 1 ramp inside the window: not caught yet
+  check('dragon mission does NOT latch on the first ramp of the mode',
+    r.dragon.active && !r.missions.dragon && r.missions.count === 0,
+    `rampHits=${r.dragon.rampHits} count=${r.missions.count}`);
+  onRamp(r, 'Lighthouse Ramp'); // both ramps: full catch
+  check('dragon mission latches when the pearl is caught (full)',
+    !r.dragon.active && r.dragon.lastCatch === 'full' && r.missions.dragon,
+    `lastCatch=${r.dragon.lastCatch} count=${r.missions.count}`);
 
   r = createRules();
   r.score = 800000;
@@ -201,6 +212,69 @@ function buildChain(r, n) {
   missionDone(r, 'tide5');
   check('re-completing does not re-grant the extra ball', r.ballsLeft === ballsAfterExtra && r.missions.count === 4,
     `ballsLeft=${r.ballsLeft} count=${r.missions.count}`);
+}
+
+// 8. Dragon Pearl mission timing (Tien, 2026-12-11): ticks only when a
+// pearl reward is earned — full catch, partial (2 ramp hits), or
+// single-ramp reward (timeout/drain with exactly 1 hit). It must NOT
+// tick on trigger/activation, on a zero-ramp timeout, or on a
+// Festival cancel (no reward is paid there).
+{
+  const trigger = () => {
+    const r = createRules();
+    onRamp(r, 'Pier Ramp');
+    onRamp(r, 'Pier Ramp');
+    onRamp(r, 'Pier Ramp'); // Rally -> Dragon Pearl starts
+    return r;
+  };
+
+  // Partial catch: two hits of the SAME ramp inside the window.
+  let r = trigger();
+  check('trigger alone does not tick the dragon mission', !r.missions.dragon && r.missions.count === 0);
+  onRamp(r, 'Pier Ramp');
+  onRamp(r, 'Pier Ramp'); // 2nd hit, same ramp: partial catch
+  check('partial catch (2 same-ramp hits) ticks the dragon mission',
+    r.dragon.lastCatch === 'partial' && r.missions.dragon && r.missions.count === 1,
+    `lastCatch=${r.dragon.lastCatch} count=${r.missions.count}`);
+
+  // Single-ramp reward on timeout: exactly 1 hit when the clock ends.
+  r = trigger();
+  onRamp(r, 'Pier Ramp');
+  updateRules(r, 31); // past the 30 s window
+  check('single-ramp reward on timeout ticks the dragon mission',
+    r.dragon.lastCatch === 'single' && r.missions.dragon && r.missions.count === 1,
+    `lastCatch=${r.dragon.lastCatch} count=${r.missions.count}`);
+
+  // Single-ramp reward on drain: exactly 1 hit, then the ball drains.
+  r = trigger();
+  onRamp(r, 'Pier Ramp');
+  onDrain(r);
+  check('single-ramp reward on drain ticks the dragon mission',
+    r.dragon.lastCatch === 'single' && r.missions.dragon && r.missions.count === 1,
+    `lastCatch=${r.dragon.lastCatch} count=${r.missions.count}`);
+
+  // Zero-ramp timeout: no reward, no tick.
+  r = trigger();
+  updateRules(r, 31);
+  check('zero-ramp timeout does NOT tick the dragon mission',
+    !r.dragon.active && r.dragon.lastCatch === null && !r.missions.dragon && r.missions.count === 0,
+    `lastCatch=${r.dragon.lastCatch} count=${r.missions.count}`);
+
+  // Zero-ramp drain: no reward, no tick.
+  r = trigger();
+  onDrain(r);
+  check('zero-ramp drain does NOT tick the dragon mission',
+    !r.missions.dragon && r.missions.count === 0, `count=${r.missions.count}`);
+
+  // Festival cancel: the mode ends with no pearl reward, even with a
+  // ramp already hit — no tick.
+  r = trigger();
+  onRamp(r, 'Pier Ramp');
+  r.festival = true; // Festival starts mid-mode
+  updateRules(r, 0.1);
+  check('Festival cancel does NOT tick the dragon mission',
+    !r.dragon.active && r.dragon.lastCatch === null && !r.missions.dragon && r.missions.count === 0,
+    `lastCatch=${r.dragon.lastCatch} count=${r.missions.count}`);
 }
 
 console.log(failures === 0 ? 'missions: ALL PASS' : `missions: ${failures} FAILURES`);

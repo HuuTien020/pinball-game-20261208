@@ -6,14 +6,14 @@
 // (file:// shows a white screen because Chrome blocks module loading there —
 // that is not a defect, RULES.txt defines the run path as a static server).
 
-import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js?v=20261209m';
-import { createRules } from './sim/rules.js?v=20261209m';
-import { drawFrame } from './render/renderer.js?v=20261209m';
-import { createRenderer3D, is3DAvailable } from './render/render3d.js?v=20261209m';
-import { buildShot } from './render/shots.js?v=20261209m';
-import { createSynth } from './audio/synth.js?v=20261209m';
-import { createMusic } from './audio/music.js?v=20261209m';
-import { createInput } from './input/input.js?v=20261209m';
+import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js?v=20261211a';
+import { createRules } from './sim/rules.js?v=20261211a';
+import { drawFrame } from './render/renderer.js?v=20261211a';
+import { createRenderer3D, is3DAvailable } from './render/render3d.js?v=20261211a';
+import { buildShot } from './render/shots.js?v=20261211a';
+import { createSynth } from './audio/synth.js?v=20261211a';
+import { createMusic } from './audio/music.js?v=20261211a';
+import { createInput } from './input/input.js?v=20261211a';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -317,7 +317,7 @@ if (shotNum >= 1 && shotNum <= 4) {
   game = createGame(window.localStorage || null);
 }
 
-const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false, build: '20261209m' };
+const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false, build: '20261211a' };
 
 // ---- 3D render layer (full 3D build) ----
 // The 3D table (WebGL canvas over the table area) is used only while a
