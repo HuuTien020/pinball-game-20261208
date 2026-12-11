@@ -30,12 +30,14 @@ const FLIP_DOWN_SPEED = 9; // rad/s
 const FLIPPER_HALF = 5; // flipper half-thickness for collision
 // The flipper rubber absorbs part of the surface velocity before it
 // reaches the heavy ball. Calibrated 2026-12-11 with the overlap
-// push-out below (Tien's targets): rise from contact is ~47-68 px
-// near the hinge (t=0.25), ~94-124 px at the middle (t=0.5) and
-// ~105-120 px at the tip (t=0.9), incoming vy 0-600 px/s. The swing
-// itself stays 13 rad/s (~70 ms), so flipper feel/input timing is
-// unchanged; only the transferred impulse is scaled.
-const FLIPPER_TRANSFER = 0.65;
+// push-out below; raised 0.65 -> 0.70 the same day after Tien's live
+// playtest (bounce felt heavy, targets hard to reach). Rise from
+// contact is ~52-73 px near the hinge (t=0.25), ~104-154 px at the
+// middle (t=0.5) and ~107-131 px at the tip (t=0.9), incoming vy
+// 0-600 px/s. The swing itself stays 13 rad/s (~70 ms), so flipper
+// feel/input timing is unchanged; only the transferred impulse is
+// scaled.
+const FLIPPER_TRANSFER = 0.70;
 const BUMPER_FIRE = 500; // fixed pop-bumper impulse (Space Cadet style:
 // a hard kick away from the cap, not a bounce)
 const SLING_FIRE = 280; // fixed slingshot impulse — deliberately gentler
