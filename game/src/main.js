@@ -770,6 +770,8 @@ function updateMusicMode() {
 }
 
 // Pointer handling on the canvas (plunger drag + buttons).
+// Left/right mouse buttons are flippers and the middle mouse button is
+// the plunger (hold to charge, release to launch, exactly like Space).
 // Flipper sources are tracked per side in main.js so overlapping mouse
 // buttons, touch pointers and keys cannot release one another. This is
 // deliberately main.js-only: input.js still owns keyboard mapping and
@@ -790,6 +792,7 @@ const pointerModes = new Map(); // touch/pen/plunger mode by pointerId
 let prevMouseButtons = 0;
 let suppressedMouseButtons = 0; // buttons that began as a wake/table click
 let plungerMouseButton = null;
+let middlePlungerActive = false;
 let pendingTableClick = false;
 let attractAtEventStart = false;
 
@@ -889,19 +892,29 @@ function inLane(x, y) {
   return x >= sx && x <= ex && y >= sy && y <= ey;
 }
 
-// Reconcile left/right mouse buttons from the e.buttons bitmask. This
-// runs on pointerdown, pointermove and pointerup, so a second button
-// pressed (or the first released) while the other is held is seen from
-// the changed bit even though no pointerdown/pointerup fires for it.
+// Reconcile mouse buttons from the e.buttons bitmask. This runs on
+// pointerdown, pointermove and pointerup, so a second button pressed
+// (or the first released) while another is held is seen from the
+// changed bit even though no pointerdown/pointerup fires for it.
+// Bits: 1 = left flipper, 4 = middle plunger, 2 = right flipper.
 function syncMouseButtons(e, p, initialDown) {
-  const buttons = e.buttons & 3; // bit 1 = left, bit 2 = right
+  const buttons = e.buttons & 7;
   const changed = buttons ^ prevMouseButtons;
+  const bitFor = (button) => (button === 0 ? 1 : button === 1 ? 4 : 2);
   // Releases first, then presses (a normal event changes one bit).
-  for (const button of [0, 2]) {
-    const bit = button === 0 ? 1 : 2;
+  for (const button of [0, 1, 2]) {
+    const bit = bitFor(button);
     if (!(changed & bit) || (buttons & bit)) continue;
     suppressedMouseButtons &= ~bit;
-    if (plungerMouseButton === button) {
+    if (button === 1) {
+      // Only a middle press that actually started the plunger may
+      // launch on release; one pressed during play and held into the
+      // next serve stays inert, exactly like holding Space too early.
+      if (middlePlungerActive) {
+        middlePlungerActive = false;
+        hooks.onPlungerUp();
+      }
+    } else if (plungerMouseButton === button) {
       plungerMouseButton = null;
       pointerModes.delete(e.pointerId);
       hooks.onPlungerUp();
@@ -909,9 +922,22 @@ function syncMouseButtons(e, p, initialDown) {
       removeFlipperSource(button === 0 ? 'left' : 'right', `mouse:${button}`);
     }
   }
-  for (const button of [0, 2]) {
-    const bit = button === 0 ? 1 : 2;
+  for (const button of [0, 1, 2]) {
+    const bit = bitFor(button);
     if (!(changed & bit) || !(buttons & bit)) continue;
+    if (button === 1) {
+      // Middle mouse mirrors Space through the same hooks: title /
+      // gameOver starts, serving charges, release launches. It does
+      // not steal an active left-button lane drag.
+      if (
+        plungerMouseButton === null &&
+        (game.state === 'title' || game.state === 'gameOver' || game.state === 'serving')
+      ) {
+        middlePlungerActive = true;
+        hooks.onPlungerDown();
+      }
+      continue;
+    }
     const side = button === 0 ? 'left' : 'right';
     if (game.state === 'title' || game.state === 'gameOver') {
       // A table click (START / PLAY AGAIN), not a flipper. It stays
@@ -942,13 +968,15 @@ function wakeFromPointer(e) {
   clearFlipperSources();
   pointerModes.clear();
   plungerMouseButton = null;
+  middlePlungerActive = false;
   pendingTableClick = false;
-  prevMouseButtons = e.pointerType === 'mouse' ? (e.buttons & 3) : 0;
+  prevMouseButtons = e.pointerType === 'mouse' ? (e.buttons & 7) : 0;
   suppressedMouseButtons = prevMouseButtons;
   return true;
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button === 1) e.preventDefault();
   const p = canvasPos(e);
   if (wakeFromPointer(e)) {
     // Capture so the matching release is observed and unsuppressed.
@@ -976,12 +1004,20 @@ canvas.addEventListener('pointerdown', (e) => {
 // Right-click is a flipper, not a menu: suppress the browser context menu
 // on the game canvas so the right mouse button works as the right flipper.
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// Middle-click is the plunger, not autoscroll. Pointer Events alone do
+// not reliably suppress Chrome's autoscroll; the mousedown default does.
+canvas.addEventListener('mousedown', (e) => {
+  if (e.button === 1) e.preventDefault();
+});
+canvas.addEventListener('auxclick', (e) => {
+  if (e.button === 1) e.preventDefault();
+});
 canvas.addEventListener('pointermove', (e) => {
   // A hover move with no button down is still player activity: it resets
   // the attract idle timer, and it wakes the game from attract mode.
   if (wakeFromPointer(e)) return;
   const p = canvasPos(e);
-  if (e.pointerType === 'mouse' && (e.buttons & 3) !== prevMouseButtons) {
+  if (e.pointerType === 'mouse' && (e.buttons & 7) !== prevMouseButtons) {
     // The overlap transition: second button down / first button up
     // while the other is held arrives here, not as down/up.
     hooks.onFirstGesture();
@@ -990,6 +1026,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (pointerModes.get(e.pointerId) === 'plunger') hooks.onPlungerDrag(p.y);
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.pointerType === 'mouse' && e.button === 1) e.preventDefault();
   const p = canvasPos(e);
   if (wakeFromPointer(e)) return;
   if (e.pointerType === 'mouse') {
@@ -1012,6 +1049,10 @@ canvas.addEventListener('pointerup', (e) => {
 function cancelPointer(e) {
   if (wakeFromPointer(e)) return;
   if (e.pointerType === 'mouse') {
+    if (middlePlungerActive) {
+      middlePlungerActive = false;
+      hooks.onPlungerUp();
+    }
     for (const button of [0, 2]) {
       if (plungerMouseButton === button) {
         plungerMouseButton = null;
@@ -1051,6 +1092,7 @@ window.addEventListener('blur', () => {
   prevMouseButtons = 0;
   suppressedMouseButtons = 0;
   plungerMouseButton = null;
+  middlePlungerActive = false;
   pendingTableClick = false;
 });
 

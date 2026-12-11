@@ -7,9 +7,10 @@
 //   right: / (Slash / key '/'), numpad / (NumpadDivide), . (Period / key '.'),
 //          numpad . (NumpadDecimal), right Shift (ShiftRight)
 // Mouse: left button = left flipper, right button = right flipper,
-// wherever on the table (the canvas suppresses the context menu, so a
-// right-click flips instead of opening it). Touch / pen: hold the left or
-// right half of the table to flip that side.
+// middle button = plunger (hold to charge, release to launch), wherever
+// on the table (the canvas suppresses the context menu and middle-click
+// autoscroll). Touch / pen: hold the left or right half of the table to
+// flip that side.
 // Space = plunger (hold to charge, release to launch), N = nudge, P = pause,
 // M = mute/unmute the music, Enter = start / play again,
 // ArrowLeft/ArrowRight = nudge.
@@ -137,9 +138,10 @@ export function createInput(game, hooks) {
 
   // Mouse / touch on the canvas: the caller translates client coords into
   // game coords and passes them here, plus the pointer button and type.
-  //   - Mouse: the BUTTON decides the flipper (left button = left flipper,
-  //     right button = right flipper), wherever on the table. A press never
-  //     also nudges; mouseup releases the flipper.
+  //   - Mouse: the BUTTON decides the control (left button = left
+  //     flipper, right button = right flipper, middle button = plunger),
+  //     wherever on the table. A press never also nudges; mouseup
+  //     releases the flipper or launches the plunger.
   //   - Touch / pen: the HALF of the table decides (left half = left
   //     flipper, right half = right flipper), while held.
   //   - A press that starts in the plunger lane is a plunger drag (charge /
@@ -152,6 +154,12 @@ export function createInput(game, hooks) {
     // one click can never both wake the game and press START.)
     if (hooks.onInput && hooks.onInput()) return null;
     hooks.onFirstGesture();
+    if (pointerType === 'mouse' && button === 1) {
+      // Middle mouse mirrors Space: the hook gates title/gameOver
+      // (start) and serving (charge); release launches only from serving.
+      hooks.onPlungerDown();
+      return 'middle-plunger';
+    }
     if (inLane) {
       hooks.onPlungerDragStart(y);
       return 'plunger';
@@ -161,7 +169,7 @@ export function createInput(game, hooks) {
       if (pointerType === 'mouse') {
         if (button === 2) side = 'right';
         else if (button === 0) side = 'left';
-        else return null; // middle button: no flipper
+        else return null; // other buttons: no flipper
       } else {
         // Touch / pen: the half of the table decides.
         side = x < 640 ? 'left' : 'right';
@@ -173,7 +181,7 @@ export function createInput(game, hooks) {
   }
   function onPointerUp(x, y, mode) {
     if (hooks.onInput && hooks.onInput()) return;
-    if (mode === 'plunger') {
+    if (mode === 'plunger' || mode === 'middle-plunger') {
       hooks.onPlungerUp();
       return;
     }
@@ -196,7 +204,7 @@ export function createInput(game, hooks) {
   // exactly as a pointerup would.
   function onPointerCancel(mode) {
     if (hooks.onInput && hooks.onInput()) return;
-    if (mode === 'plunger') {
+    if (mode === 'plunger' || mode === 'middle-plunger') {
       hooks.onPlungerUp();
       return;
     }

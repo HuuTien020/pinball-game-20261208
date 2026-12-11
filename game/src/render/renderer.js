@@ -365,9 +365,9 @@ function drawLeftPanel(ctx, game, t, frozen) {
   card(ctx, x, y, w, cardH(5, 20), 'CONTROLS', [
     'Z / Shift: left flipper',
     '/ . Shift: right flipper',
-    'Click = flippers',
-    'SPACE: plunger · N: nudge',
-    'P pause · M mute',
+    'Click L/R: flippers',
+    'SPACE/mid-click: plunger',
+    'N nudge · P · M mute',
   ], 15, 20);
   y += cardH(5, 20) + 10;
   drawSkyline(ctx, x, y, w, 684 - y, t, frozen, game.rules.festival);
@@ -697,7 +697,7 @@ function drawRightPanel(ctx, game) {
     const pw = Math.max(6, w * game.plungerPower);
     rr(ctx, x, 498, pw, 18, 8);
     ctx.fill();
-    text(ctx, 'HOLD SPACE — RELEASE IN GREEN', x + 4, 528, '700 13px system-ui, sans-serif', C.text);
+    text(ctx, 'HOLD SPACE/MIDDLE — GREEN', x + 4, 528, '700 13px system-ui, sans-serif', C.text);
   }
   // Twin-dragons emblem, in the space below the kickback chip (when the
   // panel is not full): the two dragons as a yin-yang — ice teal on the
@@ -2375,7 +2375,7 @@ function drawOverlays(ctx, game, t, ui) {
     ctx.fill();
     text(ctx, 'START GAME', 640, 396, '800 22px system-ui, sans-serif', '#1a1206', 'center');
     text(ctx, 'Z / Shift — left flipper      / . / Shift — right flipper', 640, 444, '400 16px system-ui, sans-serif', C.text, 'center');
-    text(ctx, 'Left / right click or touch a table half — flippers      SPACE — plunger', 640, 468, '400 16px system-ui, sans-serif', C.text, 'center');
+    text(ctx, 'L/R click or touch — flippers      SPACE / middle click — plunger', 640, 468, '400 16px system-ui, sans-serif', C.text, 'center');
     text(ctx, 'N / arrows — nudge      P — pause      or click START', 640, 492, '400 14px system-ui, sans-serif', C.dim, 'center');
     // Three guide cards in the free band below the controls (y 520-644):
     // clear of the START button (ends 414), the controls (end ~496) and

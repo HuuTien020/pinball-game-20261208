@@ -23,9 +23,9 @@ node serve.ts   # serves game/ at http://localhost:8080
   a live catch. **Left / right mouse click** also flips (right-click never
   opens a menu on the table); on touch, hold the left / right half of the
   table to flip that side.
-- **Space** plunger: hold to charge, release to launch (release in the green
-  zone for a skill shot). Dragging the plunger lane with the mouse does the
-  same.
+- **Space or middle mouse button** plunger: hold to charge, release to
+  launch (release in the green zone for a skill shot). Dragging the plunger
+  lane with the left mouse button does the same.
 - **N** or **ArrowLeft / ArrowRight** nudge (3 fast nudges = TILT), **P**
   pause, mouse to start / play again.
 
