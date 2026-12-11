@@ -58,6 +58,11 @@ export const SCORE = {
   // distinct ramps were not both hit. Same order as the rollover bonus
   // — clearly smaller than the full 150,000, but the mode is no longer
   // a dead end when the rare Lighthouse ramp will not come.
+  pearlSingle: 25000, // Dragon Pearl, single-ramp partial (depth
+  // 2026-12-11): exactly ONE ramp hit when the mode ends by timeout or
+  // drain. Same order as one ramp (25,000) — a small reward for the
+  // effort, so the mode pays something whenever a ramp was shot. Never
+  // paid when a Festival cancels the mode (the Festival is the reward).
 };
 export const BALLS_PER_GAME = 3;
 export const DOCK_LANTERNS = 4; // lanterns lit to open the dock
@@ -75,6 +80,26 @@ export const RALLY_SECONDS = 15;
 // tighter than this.
 export const DRAGON_SECONDS = 30;
 export const FESTIVAL_SAVE_SECONDS = 4; // ball save at Festival start
+
+// Port missions (depth 2026-12-11): six missions tracking existing
+// events only. Completing missions grants rewards:
+//   2 missions -> ball save for 10 s (missionSaveUntil)
+//   4 missions -> extra ball (ballsLeft + 1)
+//   6 missions -> Master Tide mode for 30 s (all multiplied shots
+//     pay double on top of TIDE, and the first dock lock pays the
+//     jackpot). The mission definitions are unchanged from the
+//     observation-only list: 7 lanterns, Festival, both ramps, TIDE x5,
+//     Dragon Pearl (mode starts), Harbour Master rank.
+export const MISSION_SAVE_SECONDS = 10;
+export const MASTER_TIDE_SECONDS = 30;
+export const MASTER_TIDE_JACKPOT = 250000;
+// Display name for the final mode (Tien 12:52, Option A): 'Master
+// Tide'. It was provisional while it collided with the highest rank AND
+// the 6th mission, both also called 'Harbour Master' — Tien chose
+// 'Master Tide' for the MODE and kept 'Harbour Master' for the rank and
+// the 6th mission. The mode's display name is this ONE string; change
+// it here and the events, HUD and banner all follow.
+export const MASTER_TIDE_NAME = 'MASTER TIDE';
 
 export const RANKS = [
   { name: 'DECKHAND', at: 0 },
@@ -128,6 +153,17 @@ export function createRules() {
     lockedBalls: 0,
     festival: false,
     festivalSaveUntil: 0,
+    // Port missions (depth 2026-12-11): per-game latches. rampsHit
+    // tracks both ramps across the whole game (not one ball). count is
+    // the number of missions done; the save/extra/harbour flags record
+    // which rewards were already granted so each fires once per game.
+    missions: {
+      lanterns: false, festival: false, ramps: false, tide5: false, dragon: false, master: false,
+      rampsHit: { pier: false, light: false },
+      count: 0, saveGranted: false, extraGranted: false, masterTideGranted: false,
+    },
+    missionSaveUntil: 0, // ball-save window from the 2-mission reward
+    masterTide: { active: false, until: 0, jackpotPaid: false },
     // Ramp Rally.
     rallyActive: false,
     rallyUntil: 0,
@@ -140,9 +176,10 @@ export function createRules() {
     // rampHits counts every ramp entry while the mode runs (fix round
     // 2026-12-10): two entries of ANY ramp catch a smaller pearl, so
     // the mode is completable even when the rare Lighthouse ramp will
-    // not come; both distinct ramps still pay the full pearl. lastCatch
-    // is 'full' | 'partial' | null (set by the catch, read by the sim
-    // for its stats).
+    // not come; both distinct ramps still pay the full pearl. One entry
+    // pays a single-ramp partial when the mode ends by timeout or drain
+    // (depth 2026-12-11). lastCatch is 'full' | 'partial' | 'single' |
+    // null (set by the catch, read by the sim for its stats).
     dragon: { active: false, until: 0, pierHit: false, lightHit: false, rampHits: 0, lastCatch: null },
     // Ranks.
     rank: 0,
@@ -172,14 +209,17 @@ export function chainHit(rules, what) {
   if (rules.mult > before) {
     pushEvent(rules, `TIDE x${rules.mult} — CHAIN ${rules.chain}`, 'chain');
   }
+  if (rules.mult >= 5) missionDone(rules, 'tide5');
   return rules.mult;
 }
 
 // Score a base amount. `multiplied` points ride the TIDE multiplier; the
-// Festival doubles everything while it runs (x2 points on top of TIDE).
+// Festival doubles everything while it runs (x2 points on top of TIDE),
+// and Master Tide doubles everything again while it runs.
 export function addScore(rules, base, multiplied) {
   let pts = multiplied ? base * rules.mult : base;
   if (rules.festival) pts *= 2;
+  if (rules.masterTide.active) pts *= 2;
   rules.score += pts;
   checkRank(rules);
   return pts;
@@ -191,6 +231,37 @@ export function checkRank(rules) {
   if (r > rules.rank) {
     rules.rank = r;
     pushEvent(rules, `RANK UP — ${RANKS[r].name}!`, 'rank');
+    if (r >= 3) missionDone(rules, 'master');
+  }
+}
+
+// Port mission completed: latch it, count it, and grant the reward for
+// the threshold just reached (2 -> ball save, 4 -> extra ball,
+// 6 -> Master Tide). Each reward fires once per game. Called from
+// the rule functions that observe the mission's event; a mission that
+// is already latched returns at once, so re-checks are free.
+export function missionDone(rules, id) {
+  const m = rules.missions;
+  if (m[id]) return;
+  m[id] = true;
+  m.count += 1;
+  pushEvent(rules, `MISSION DONE — ${id.toUpperCase()} (${m.count}/6)`, 'mission');
+  if (m.count >= 2 && !m.saveGranted) {
+    m.saveGranted = true;
+    rules.missionSaveUntil = rules.time + MISSION_SAVE_SECONDS;
+    pushEvent(rules, `MISSION REWARD — BALL SAVE ${MISSION_SAVE_SECONDS}s!`, 'save');
+  }
+  if (m.count >= 4 && !m.extraGranted) {
+    m.extraGranted = true;
+    rules.ballsLeft += 1;
+    pushEvent(rules, 'MISSION REWARD — EXTRA BALL!', 'save');
+  }
+  if (m.count >= 6 && !m.masterTideGranted) {
+    m.masterTideGranted = true;
+    rules.masterTide.active = true;
+    rules.masterTide.until = rules.time + MASTER_TIDE_SECONDS;
+    rules.masterTide.jackpotPaid = false;
+    pushEvent(rules, `${MASTER_TIDE_NAME} — ${MASTER_TIDE_SECONDS}s, ALL SHOTS x2!`, 'harbour');
   }
 }
 
@@ -213,6 +284,9 @@ export function onTargetHit(rules, index) {
   if (!wasLit && litLanternCount(rules) === 7) {
     // All 7 lit: Lantern Bonus. The lanterns reset; the dock (if open)
     // stays open — it is already unlocked, the bonus is separate.
+    // Lighting all 7 also completes the 7 LANTERNS mission (latched
+    // before the reset, so the mission survives it).
+    missionDone(rules, 'lanterns');
     const bonus = addScore(rules, SCORE.lanternBonus, true);
     pushEvent(rules, `ALL LANTERNS LIT — BONUS +${bonus.toLocaleString('en-US')}`, 'bonus');
     rules.lanterns = [false, false, false, false, false, false, false];
@@ -222,14 +296,21 @@ export function onTargetHit(rules, index) {
 }
 
 // A ball entered the open dock and is locked. Returns 'festival' when the
-// third lock starts the Festival, else 'locked'.
+// third lock starts the Festival, else 'locked'. During Master Tide,
+// the first lock also pays the jackpot.
 export function onDockLock(rules) {
   rules.lockedBalls += 1;
   pushEvent(rules, `BALL LOCKED IN THE DOCK — ${rules.lockedBalls}/${DOCK_LOCKS}`, 'dock');
+  if (rules.masterTide.active && !rules.masterTide.jackpotPaid) {
+    rules.masterTide.jackpotPaid = true;
+    const jackpot = addScore(rules, MASTER_TIDE_JACKPOT, true);
+    pushEvent(rules, `${MASTER_TIDE_NAME} JACKPOT — +${jackpot.toLocaleString('en-US')}`, 'harbour');
+  }
   if (rules.lockedBalls >= DOCK_LOCKS) {
     rules.festival = true;
     rules.festivalSaveUntil = rules.time + FESTIVAL_SAVE_SECONDS;
     pushEvent(rules, 'LANTERN FESTIVAL — 3 BALLS, x2 POINTS!', 'festival');
+    missionDone(rules, 'festival');
     return 'festival';
   }
   return 'locked';
@@ -254,6 +335,11 @@ export function onRamp(rules, name) {
   const pts = addScore(rules, SCORE.ramp * rallyPay, true);
   pushEvent(rules, `${name.toUpperCase()} — +${pts.toLocaleString('en-US')}`, 'ramp');
   rules.rampCombo += 1;
+  // Port mission BOTH RAMPS (per-game, not per-ball): latch each ramp
+  // the first time it is shot; both latched completes the mission.
+  if (name === 'Pier Ramp') rules.missions.rampsHit.pier = true;
+  else if (name === 'Lighthouse Ramp') rules.missions.rampsHit.light = true;
+  if (rules.missions.rampsHit.pier && rules.missions.rampsHit.light) missionDone(rules, 'ramps');
   if (!rules.kickbackArmed && rules.rampCombo >= 2) {
     rules.kickbackArmed = true;
     pushEvent(rules, 'KICKBACK RE-LIT — 2 RAMPS IN A ROW', 'save');
@@ -302,6 +388,7 @@ export function tryStartDragon(rules) {
   rules.dragon.rampHits = 0;
   rules.dragon.lastCatch = null;
   pushEvent(rules, `DRAGON PEARL — SHOOT BOTH RAMPS IN ${DRAGON_SECONDS}s!`, 'dragon');
+  missionDone(rules, 'dragon');
   return true;
 }
 
@@ -324,6 +411,20 @@ function catchDragonPearlPartial(rules) {
   rules.dragon.lastCatch = 'partial';
   const pts = addScore(rules, SCORE.pearlPartial, true);
   pushEvent(rules, `DRAGON PEARL — 2 RAMPS — +${pts.toLocaleString('en-US')}`, 'dragon');
+  return pts;
+}
+
+// Single-ramp partial (depth 2026-12-11): exactly ONE ramp entry when
+// the mode ends by timeout or drain. A small pearl (25,000 x TIDE) so
+// the mode pays something whenever a ramp was shot. Called only from
+// the timeout and drain end paths — never from the Festival-cancel path
+// (the Festival is the reward there) and never while the mode is still
+// running (a second ramp could still upgrade it to a partial or full).
+function catchDragonPearlSingle(rules) {
+  rules.dragon.active = false;
+  rules.dragon.lastCatch = 'single';
+  const pts = addScore(rules, SCORE.pearlSingle, true);
+  pushEvent(rules, `DRAGON PEARL — 1 RAMP — +${pts.toLocaleString('en-US')}`, 'dragon');
   return pts;
 }
 
@@ -390,6 +491,14 @@ export function onSkillShot(rules, power) {
 }
 
 export function onDrain(rules) {
+  // Dragon Pearl: a drain with exactly one ramp hit during the mode pays
+  // the single-ramp partial (25,000 x live TIDE) — the player earned a
+  // ramp inside the window, so the mode is not a dead end even when the
+  // ball is lost. Paid BEFORE the chain/mult reset so it rides the live
+  // multiplier, like the timeout path. lastCatch is preserved below so
+  // the sim can count it.
+  const dragonSingle = rules.dragon.active && rules.dragon.rampHits === 1;
+  if (dragonSingle) catchDragonPearlSingle(rules);
   rules.chain = 0;
   rules.chainTimer = 0;
   rules.mult = 1;
@@ -400,7 +509,7 @@ export function onDrain(rules) {
   rules.dragon.pierHit = false;
   rules.dragon.lightHit = false;
   rules.dragon.rampHits = 0;
-  rules.dragon.lastCatch = null;
+  rules.dragon.lastCatch = dragonSingle ? 'single' : null;
   rules.lanterns = [false, false, false, false, false, false, false];
   rules.rollovers = [false, false, false]; // a new ball starts with them unlit
   rules.kickbackArmed = true;
@@ -434,7 +543,13 @@ export function registerNudge(rules) {
   return 'ok';
 }
 
-export function updateRules(rules, dt) {
+// ballLive (depth 2026-12-11): the Dragon countdown only runs while a
+// ball is live. The sim passes game.state === 'playing'; rules-only
+// callers default to true (the old behaviour). While the ball is on
+// the plunger or between balls, the deadline is pushed forward by dt,
+// so the remaining time (until - time) is frozen instead of ticking
+// away — a dock lock during Dragon no longer eats the player's window.
+export function updateRules(rules, dt, ballLive = true) {
   rules.time += dt;
   if (rules.chainTimer > 0) {
     rules.chainTimer -= dt;
@@ -455,17 +570,32 @@ export function updateRules(rules, dt) {
   // opportunity (the chain, the score and the Rally are untouched). A
   // Festival starting mid-mode ends it at once — the two modes never
   // overlap, so a dock lock during Dragon play costs the pearl, not the
-  // Festival.
+  // Festival. A timeout with exactly one ramp hit pays the single-ramp
+  // partial (25,000 x TIDE) instead of nothing; zero hits still pays
+  // nothing. A Festival cancel never pays the single partial.
   if (rules.dragon.active) {
+    if (!ballLive) rules.dragon.until += dt;
     if (rules.festival) {
       rules.dragon.active = false;
+      rules.dragon.lastCatch = null; // no single partial on a Festival cancel
       pushEvent(rules, 'DRAGON PEARL LOST — FESTIVAL TAKES OVER', 'info');
     } else if (rules.time >= rules.dragon.until) {
-      rules.dragon.active = false;
-      pushEvent(rules, 'DRAGON PEARL LOST — THE PEARL SLIPS AWAY', 'info');
+      if (rules.dragon.rampHits === 1) catchDragonPearlSingle(rules);
+      else {
+        rules.dragon.active = false;
+        rules.dragon.lastCatch = null; // clear any stale catch from an earlier mode
+        pushEvent(rules, 'DRAGON PEARL LOST — THE PEARL SLIPS AWAY', 'info');
+      }
     }
   }
   if (rules.tilted && rules.time >= rules.tiltUntil) rules.tilted = false;
+  // Master Tide (depth 2026-12-11): a timed mode, 30 s from the
+  // 6th mission. Expiry ends the x2 and the jackpot window; the
+  // missions stay done (they are per-game latches, not per-mode).
+  if (rules.masterTide.active && rules.time >= rules.masterTide.until) {
+    rules.masterTide.active = false;
+    pushEvent(rules, `${MASTER_TIDE_NAME} OVER — THE HARBOUR IS YOURS`, 'harbour');
+  }
 }
 
 // ---- the next objective, in plain words (dot-matrix + idle ticker) ----

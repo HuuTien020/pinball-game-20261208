@@ -96,6 +96,12 @@ export function createInput(game, hooks) {
       case 'KeyH':
         if (hooks.onShakeToggle) hooks.onShakeToggle();
         break;
+      case 'KeyF':
+        if (hooks.onFpsToggle) hooks.onFpsToggle();
+        break;
+      case 'Digit2':
+        if (hooks.onForce2DToggle) hooks.onForce2DToggle();
+        break;
       case 'Enter':
         hooks.onConfirm();
         break;

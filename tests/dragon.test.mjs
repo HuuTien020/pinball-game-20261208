@@ -8,7 +8,7 @@
 // Run: node tests/dragon.test.mjs
 import {
   createRules, onRamp, onTargetHit, onFlipperShot, onDrain, onDockLock, updateRules,
-  nextObjective, DRAGON_SECONDS, SCORE,
+  nextObjective, DRAGON_SECONDS, SCORE, MISSION_SAVE_SECONDS,
 } from '../game/src/sim/rules.js';
 import { createGame, startGame, stepGame, STEP } from '../game/src/sim/sim.js';
 
@@ -68,13 +68,15 @@ function hasEvent(rules, text) {
   check('score only went up', r.score > before);
 }
 
-// 3. Timeout: mode ends, no score penalty, chain intact.
+// 3. Timeout with exactly ONE ramp hit: the mode ends and pays the
+// single-ramp partial (25,000 x TIDE, depth 2026-12-11) instead of
+// nothing. The chain is untouched by the timeout itself.
 {
   const r = createRules();
   onRamp(r, 'Pier Ramp');
   onRamp(r, 'Lighthouse Ramp');
   onRamp(r, 'Pier Ramp'); // Rally + Dragon start
-  onRamp(r, 'Pier Ramp'); // mark Pier only
+  onRamp(r, 'Pier Ramp'); // mark Pier only (rampHits=1)
   const scoreAtStart = r.score;
   updateRules(r, 18); // 18 s in — the chain has faded by its OWN 6 s
   // window by now (that is the chain's rule, not a Dragon penalty).
@@ -86,16 +88,34 @@ function hasEvent(rules, text) {
   const multAtStart = r.mult;
   updateRules(r, 2); // t=31 s, past the 30 s countdown
   check('timeout ends the mode', !r.dragon.active);
-  check('timeout costs no score', r.score === scoreAtStart, `score ${scoreAtStart} -> ${r.score}`);
+  check('timeout with 1 ramp hit pays the single partial (25,000 x mult)',
+    r.score === scoreAtStart + SCORE.pearlSingle * multAtStart,
+    `score ${scoreAtStart} -> ${r.score} (single=${SCORE.pearlSingle} mult=x${multAtStart})`);
+  check('single partial is recorded as single', r.dragon.lastCatch === 'single', `lastCatch=${r.dragon.lastCatch}`);
+  check('single partial event pushed', hasEvent(r, 'DRAGON PEARL — 1 RAMP'));
   check('timeout itself does not reset the chain', r.chain === chainAtStart && r.mult === multAtStart,
     `chain ${chainAtStart} -> ${r.chain}, mult x${multAtStart} -> x${r.mult}`);
-  check('timeout event pushed', hasEvent(r, 'DRAGON PEARL LOST'));
   // The mode can be summoned again by the next ball's Rally.
   onDrain(r);
   onRamp(r, 'Pier Ramp');
   onRamp(r, 'Lighthouse Ramp');
   onRamp(r, 'Pier Ramp');
   check('next ball can summon the Pearl again', r.dragon.active);
+}
+
+// 3b. Timeout with ZERO ramp hits: the mode ends and pays nothing
+// (the old behaviour — the single partial needs a ramp).
+{
+  const r = createRules();
+  onRamp(r, 'Pier Ramp');
+  onRamp(r, 'Lighthouse Ramp');
+  onRamp(r, 'Pier Ramp'); // Rally + Dragon start, no pearl ramp hit
+  const scoreAtStart = r.score;
+  updateRules(r, 31); // past the 30 s countdown
+  check('timeout with 0 hits ends the mode', !r.dragon.active);
+  check('timeout with 0 hits costs no score', r.score === scoreAtStart, `score ${scoreAtStart} -> ${r.score}`);
+  check('timeout with 0 hits records no catch', r.dragon.lastCatch === null, `lastCatch=${r.dragon.lastCatch}`);
+  check('timeout event pushed', hasEvent(r, 'DRAGON PEARL LOST'));
 }
 
 // 4. Festival active: the trigger is skipped (no pending state).
@@ -161,14 +181,33 @@ function hasEvent(rules, text) {
 }
 
 // 8. Drain resets the Dragon mode (no stale state on the next ball).
+// A drain with exactly one ramp hit pays the single-ramp partial
+// (depth 2026-12-11) before the reset; a drain with zero hits pays
+// nothing.
 {
   const r = createRules();
   onRamp(r, 'Pier Ramp');
   onRamp(r, 'Lighthouse Ramp');
   onRamp(r, 'Pier Ramp');
-  onRamp(r, 'Pier Ramp'); // mark Pier
+  onRamp(r, 'Pier Ramp'); // mark Pier (rampHits=1)
+  const scoreBefore = r.score;
+  const multBefore = r.mult;
   onDrain(r);
   check('drain clears the Dragon mode', !r.dragon.active && !r.dragon.pierHit && !r.dragon.lightHit);
+  check('drain with 1 ramp hit pays the single partial (25,000 x live mult)',
+    r.score === scoreBefore + SCORE.pearlSingle * multBefore,
+    `score ${scoreBefore} -> ${r.score} (mult=x${multBefore})`);
+  check('drain single partial is recorded as single', r.dragon.lastCatch === 'single', `lastCatch=${r.dragon.lastCatch}`);
+
+  const r2 = createRules();
+  onRamp(r2, 'Pier Ramp');
+  onRamp(r2, 'Lighthouse Ramp');
+  onRamp(r2, 'Pier Ramp'); // Rally + Dragon start, no pearl ramp hit
+  const score2Before = r2.score;
+  onDrain(r2);
+  check('drain with 0 hits clears the mode', !r2.dragon.active);
+  check('drain with 0 hits pays nothing', r2.score === score2Before, `score ${score2Before} -> ${r2.score}`);
+  check('drain with 0 hits records no catch', r2.dragon.lastCatch === null, `lastCatch=${r2.dragon.lastCatch}`);
 }
 
 // 9. Dot-matrix priority: Dragon first, with the ramp still needed +
@@ -193,6 +232,12 @@ function hasEvent(rules, text) {
 
 // 10. Sim-level: a real game steps with the mode active and the pearl
 //     state survives frames; expiry via stepGame ends the mode cleanly.
+//     The ball rests on the raised left flipper (live catch, key held),
+//     so it stays in play and the state stays 'playing' — the countdown
+//     ticks deterministically. (Launching the ball instead is flaky: the
+//     random serve spread sometimes drains it within seconds. And a ball
+//     left sitting in the shooter lane is re-served by the sim, which
+//     freezes the clock — that is the intended behaviour, not a failure.)
 {
   const game = createGame(null);
   startGame(game);
@@ -201,10 +246,16 @@ function hasEvent(rules, text) {
   onRamp(r, 'Pier Ramp');
   onRamp(r, 'Lighthouse Ramp');
   onRamp(r, 'Pier Ramp'); // Rally + Dragon
-  for (let i = 0; i < 240 * 5; i++) stepGame(game, { left: false, right: false }, STEP);
+  // Rest the ball on the raised left flipper (live-catch position).
+  const f = game.table.flippers[0];
+  f.angle = f.active; f.target = f.active; f.pressed = true;
+  const ball = game.balls[0];
+  ball.x = 187; ball.y = 516; ball.vx = 0; ball.vy = 0; ball.trail = [];
+  ball.restX = ball.x; ball.restY = ball.y; ball.restTime = 0;
+  for (let i = 0; i < 240 * 5; i++) stepGame(game, { left: true, right: false }, STEP);
   check('mode still active after 5 s of sim steps', r.dragon.active);
   check('sim time advanced the countdown', r.time >= 5);
-  for (let i = 0; i < 240 * 26; i++) stepGame(game, { left: false, right: false }, STEP);
+  for (let i = 0; i < 240 * 26; i++) stepGame(game, { left: true, right: false }, STEP);
   check('mode expired via sim steps', !r.dragon.active);
   check('sim still healthy after expiry', game.balls.length >= 0 && Number.isFinite(r.score));
 }
@@ -274,6 +325,73 @@ function hasEvent(rules, text) {
   updateRules(r2, 0.2);
   onRamp(r2, 'Lighthouse Ramp'); // 2nd pearl ramp: the OTHER ramp -> FULL
   check('both distinct ramps still pay the full pearl', !r2.dragon.active && r2.dragon.lastCatch === 'full', `lastCatch=${r2.dragon.lastCatch}`);
+}
+
+// 14. Clock pause (depth 2026-12-11): the Dragon countdown only runs
+// while a ball is live. updateRules with ballLive=false freezes the
+// remaining time; with ballLive=true (the default) it ticks as before.
+// A dock lock during Dragon (ball on the plunger) no longer eats the
+// player's window.
+{
+  const r = createRules();
+  onRamp(r, 'Pier Ramp');
+  onRamp(r, 'Lighthouse Ramp');
+  onRamp(r, 'Pier Ramp'); // Dragon start at time 0, 30 s left
+  updateRules(r, 10, false); // 10 s pass with no ball live
+  let obj = nextObjective(r);
+  check('clock frozen while no ball is live', obj[0] === 'SHOOT PIER, THEN LIGHTHOUSE — 30s', `"${obj[0]}"`);
+  updateRules(r, 5, true); // 5 s of live play
+  obj = nextObjective(r);
+  check('clock ticks while the ball is live', obj[0] === 'SHOOT PIER, THEN LIGHTHOUSE — 25s', `"${obj[0]}"`);
+  updateRules(r, 25, false); // 25 more seconds with no ball live
+  check('mode still active after frozen time', r.dragon.active);
+  updateRules(r, 25, true); // 25 s live: the window finally runs out
+  check('mode expires once live time runs out', !r.dragon.active);
+  check('frozen-time expiry with 0 hits pays nothing', r.dragon.lastCatch === null);
+}
+
+// 15. Festival cancel with one ramp hit pays NO single partial (the
+// Festival is the reward) and clears the stale catch.
+{
+  const r = createRules();
+  onRamp(r, 'Pier Ramp');
+  onRamp(r, 'Lighthouse Ramp');
+  onRamp(r, 'Pier Ramp'); // Rally + Dragon start
+  onRamp(r, 'Pier Ramp'); // mark Pier (rampHits=1)
+  const scoreBefore = r.score;
+  r.lockedBalls = 2;
+  onDockLock(r); // 3rd lock -> Festival
+  updateRules(r, 0.01);
+  check('Festival cancels the Dragon mode', !r.dragon.active);
+  check('Festival cancel pays no single partial', r.score === scoreBefore, `score ${scoreBefore} -> ${r.score}`);
+  check('Festival cancel records no catch', r.dragon.lastCatch === null, `lastCatch=${r.dragon.lastCatch}`);
+}
+
+// 16. Sim-level: the single partial is counted in game stats. A drain
+// during Dragon with one ramp hit increments dragonSingleCatches.
+// (The Dragon trigger itself completes the 2nd mission, opening the
+// 10 s mission ball-save window — so the drain is forced AFTER the
+// window expires, or the save would rescue the ball instead.)
+{
+  const game = createGame(null);
+  startGame(game);
+  game.state = 'playing';
+  const r = game.rules;
+  onRamp(r, 'Pier Ramp');
+  onRamp(r, 'Lighthouse Ramp');
+  onRamp(r, 'Pier Ramp'); // Rally + Dragon
+  onRamp(r, 'Pier Ramp'); // 1 pearl ramp (rampHits=1)
+  updateRules(r, MISSION_SAVE_SECONDS + 1); // expire the mission save window (Dragon clock is 30 s, still active)
+  const singlesBefore = game.stats.dragonSingleCatches;
+  const drainsBefore = game.stats.dragonDrainEnds;
+  // Force a drain through the sim (ball below the drain line).
+  game.balls[0].y = 700;
+  game.balls[0].vy = 500;
+  stepGame(game, { left: false, right: false }, STEP);
+  check('drain during Dragon counted as a drain-end', game.stats.dragonDrainEnds === drainsBefore + 1,
+    `drainEnds ${drainsBefore} -> ${game.stats.dragonDrainEnds}`);
+  check('drain with 1 hit counted as a single catch', game.stats.dragonSingleCatches === singlesBefore + 1,
+    `singles ${singlesBefore} -> ${game.stats.dragonSingleCatches}`);
 }
 
 console.log(failures === 0 ? 'dragon: ALL PASS' : `dragon: ${failures} FAILURES`);

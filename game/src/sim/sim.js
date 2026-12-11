@@ -70,7 +70,12 @@ export function createGame(storage) {
       // they are counted in stepGame.
       dragonTriggers: 0, dragonCatches: 0, dragonTimeouts: 0,
       dragonFestivalCancels: 0, dragonDrainEnds: 0,
-      dragonPartialCatches: 0, dragonPierHits: 0, dragonLightHits: 0,
+      dragonPartialCatches: 0, dragonSingleCatches: 0, dragonPierHits: 0, dragonLightHits: 0,
+      // Port missions (depth 2026-12-11): how often each reward was
+      // granted (once per game at most), how often the ball save
+      // actually rescued a ball, and how often the Harbour jackpot paid.
+      missionSavesGranted: 0, missionExtraGranted: 0, missionMasterTideGranted: 0,
+      missionSavesUsed: 0, masterTideJackpots: 0,
     },
     events: [], // drained copy of rules.events for the renderer/sounds
   };
@@ -85,6 +90,12 @@ export function startGame(game) {
   game.finalScore = 0;
   game.state = 'serving';
   game.stateTimer = 0;
+  // Port mission grant flags are per-game (reset so the next game's
+  // rewards are counted again).
+  game._missionSaveCounted = false;
+  game._missionExtraCounted = false;
+  game._missionMasterTideCounted = false;
+  game._masterTideJackpotCounted = false;
   serveBall(game);
 }
 
@@ -220,9 +231,12 @@ function drainBall(game, tilted) {
   game.stats.drains += 1;
   // Dragon Pearl: a drain ends the mode (onDrain clears it) — count it
   // so triggers = catches + timeouts + festival-cancels + drain-ends
-  // (+ any mode still active when the run ends).
+  // (+ any mode still active when the run ends). A drain that pays the
+  // single-ramp partial is BOTH a drain-end and a single catch (the
+  // single counter is an overlapping subset, not a separate bucket).
   if (game.rules.dragon.active) game.stats.dragonDrainEnds += 1;
   onDrain(game.rules);
+  if (game.rules.dragon.lastCatch === 'single') game.stats.dragonSingleCatches += 1;
   if (game.rules.ballsLeft > 0) {
     game.state = 'ballEnd';
     game.stateTimer = 0;
@@ -883,8 +897,24 @@ function stepBall(game, ball, dt) {
   }
   // Drain. During the Festival a drained ball is a Festival ball (ball
   // save, or simply removed) — it does not cost a ball from the count.
+  // The 2-mission reward is a 10 s ball-save window: a drain inside it
+  // drops the ball back in from the dock (like the Festival save) and
+  // the window keeps running until it expires.
   if (ball.y > game.table.drainY) {
     if (game.rules.festival) drainFestivalBall(game, ball);
+    else if (game.rules.time < game.rules.missionSaveUntil) {
+      const d = game.table.dock;
+      ball.x = d.x;
+      ball.y = d.y + 8;
+      ball.vx = 0;
+      ball.vy = 320;
+      ball.trail = [];
+      ball.restX = ball.x;
+      ball.restY = ball.y;
+      ball.restTime = 0;
+      game.stats.missionSavesUsed += 1;
+      game.rules.events.push({ time: game.rules.time, text: 'BALL SAVED — MISSION BALL SAVE', kind: 'save' });
+    }
     else drainBall(game, false);
   }
 }
@@ -907,13 +937,27 @@ export function stepGame(game, input, dt = STEP) {
   if (game.tiltFlash > 0) game.tiltFlash = Math.max(0, game.tiltFlash - dt);
   // Dragon Pearl counters: a timeout or a Festival-cancel both end the
   // mode inside updateRules. A Festival running means the Festival took
-  // over; otherwise the countdown ran out.
+  // over; otherwise the countdown ran out. The Dragon countdown only
+  // runs while a ball is live (depth 2026-12-11): serving / ballEnd /
+  // gameOver freeze it, so a dock lock during Dragon no longer eats the
+  // player's window. A timeout that pays the single-ramp partial is
+  // BOTH a timeout and a single catch (overlapping subset).
   const dragonWasActive = game.rules.dragon.active;
-  updateRules(game.rules, dt);
+  updateRules(game.rules, dt, game.state === 'playing');
   if (dragonWasActive && !game.rules.dragon.active) {
     if (game.rules.festival) game.stats.dragonFestivalCancels += 1;
     else game.stats.dragonTimeouts += 1;
+    if (game.rules.dragon.lastCatch === 'single') game.stats.dragonSingleCatches += 1;
   }
+  // Port mission reward grants (depth 2026-12-11): the grant flags live
+  // in rules.missions (reset per game); the counters live in game.stats
+  // (persist across games in a run). Count each grant once, the first
+  // step it is observed; the per-game flags are reset in startGame.
+  const m = game.rules.missions;
+  if (m.saveGranted && !game._missionSaveCounted) { game.stats.missionSavesGranted += 1; game._missionSaveCounted = true; }
+  if (m.extraGranted && !game._missionExtraCounted) { game.stats.missionExtraGranted += 1; game._missionExtraCounted = true; }
+  if (m.masterTideGranted && !game._missionMasterTideCounted) { game.stats.missionMasterTideGranted += 1; game._missionMasterTideCounted = true; }
+  if (game.rules.masterTide.jackpotPaid && !game._masterTideJackpotCounted) { game.stats.masterTideJackpots += 1; game._masterTideJackpotCounted = true; }
   game.stats.maxChain = Math.max(game.stats.maxChain, game.rules.chain);
   if (game.rules.rank > game.stats.maxRank) {
     game.stats.rankUps += game.rules.rank - game.stats.maxRank;

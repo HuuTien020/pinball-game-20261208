@@ -86,10 +86,36 @@ export function drawFrame(ctx, game, ui) {
   // space. A quiet vertical string of small lanterns + two cloud scrolls
   // per gap fills them without competing with the HUD or the table.
   drawGapDecor(ctx, t, ui.frozen);
-  drawTable(ctx, game, t, ui);
+  // 3D mode (render3d.js): the WebGL canvas covers the table area, so
+  // the 2D table is skipped here — it is rendered to an offscreen canvas
+  // and used as the 3D table texture instead. Title / game-over states
+  // stay 2D (main.js sets ui.use3D only while playing). The 3D table
+  // projects as a trapezoid that does not reach the table rect's
+  // corners, so the rect is filled with the dark playfield gradient
+  // first — otherwise the corners read as black patches on the page
+  // background.
+  if (!ui.use3D) drawTable(ctx, game, t, ui);
+  else fillTableBed(ctx);
   drawTicker(ctx, game, t, ui.frozen);
-  if (ui.shotLabel) drawShotLabel(ctx, ui.shotLabel);
+  // The shot label is a DOM pill while 3D is active (main.js sets
+  // ui.shotLabelDom): the WebGL canvas would cover the canvas label,
+  // leaving only its gold top rim visible. The 2D fallback path keeps
+  // the canvas label, so build M looks unchanged.
+  if (ui.shotLabel && !ui.shotLabelDom) drawShotLabel(ctx, ui.shotLabel);
   drawOverlays(ctx, game, t, ui);
+}
+
+// 3D mode table bed: the table screen rect (x360 y46 w560 h636) on the
+// 2D canvas sits behind the WebGL canvas. Fill it with the same dark
+// playfield gradient the 3D texture uses (#0d2f57 -> #081a33) so the
+// corners outside the projected trapezoid read as dark blue matching
+// the table instead of black patches.
+function fillTableBed(ctx) {
+  const g = ctx.createLinearGradient(0, 46, 0, 682);
+  g.addColorStop(0, '#0d2f57');
+  g.addColorStop(1, '#081a33');
+  ctx.fillStyle = g;
+  ctx.fillRect(360, 46, 560, 636);
 }
 
 // Side-gap decoration (item 1): one vertical lantern string per gap,
@@ -254,6 +280,17 @@ function drawTopBar(ctx, game) {
     rr(ctx, 365, 6, 165, 32, 8);
     ctx.fill();
     text(ctx, `DRAGON PEARL ${secs}s`, 447, 28, '800 14px system-ui, sans-serif', '#1a1206', 'center');
+  }
+  // Master Tide countdown: an orange pill at the top right (x 980-1150,
+  // clear of the rank bar ending ~962 and the balls starting ~1160).
+  // Only while the mode runs; the seconds count down live. The mode's
+  // display name is MASTER_TIDE_NAME in rules.js (Tien 12:52, Option A).
+  if (game.rules.masterTide.active) {
+    const secs = Math.max(0, Math.ceil(game.rules.masterTide.until - game.rules.time));
+    ctx.fillStyle = '#ff6b1a';
+    rr(ctx, 980, 6, 170, 32, 8);
+    ctx.fill();
+    text(ctx, `MASTER TIDE ${secs}s`, 1065, 28, '800 14px system-ui, sans-serif', '#1a1206', 'center');
   }
   // Balls left as small lantern dots.
   for (let i = 0; i < 3; i++) {
@@ -666,9 +703,12 @@ function drawRightPanel(ctx, game) {
   // panel is not full): the two dragons as a yin-yang — ice teal on the
   // left, fire red-orange on the right, each head at the other's tail.
   // Decoration only; it never moves or resizes any panel content.
+  // Centre y=528 (was 556) so the Port Missions list below it could move
+  // up 28 px, clear of the ticker (2026-12-11). The emblem is hidden
+  // while serving, when the plunger bar occupies y 498-528 instead.
   if (game.state !== 'gameOver' && game.state !== 'serving') {
     const ex = x + w / 2;
-    const ey = 566;
+    const ey = 528;
     ctx.fillStyle = C.panel2;
     ctx.beginPath();
     ctx.arc(ex, ey, 24, 0, Math.PI * 2);
@@ -696,7 +736,7 @@ function drawRightPanel(ctx, game) {
     ctx.beginPath();
     ctx.arc(ex, ey + 16, 5.5, 0, Math.PI * 2);
     ctx.fill();
-    text(ctx, 'SONG LONG · TWIN DRAGONS', ex, 608, '700 10px system-ui, sans-serif', C.gold, 'center');
+    text(ctx, 'SONG LONG · TWIN DRAGONS', ex, 570, '700 10px system-ui, sans-serif', C.gold, 'center');
   }
 }
 
@@ -884,10 +924,15 @@ function drawTableFrame(ctx) {
   ctx.restore();
 }
 
-function drawTable(ctx, game, t, ui) {
+export function drawTable(ctx, game, t, ui) {
   const table = game.table;
-  const shakeX = game.shake > 0 && !ui.frozen ? (Math.random() - 0.5) * game.shake : 0;
-  const shakeY = game.shake > 0 && !ui.frozen ? (Math.random() - 0.5) * game.shake : 0;
+  // 3D texture mode (render3d.js): the table is drawn once into an
+  // offscreen canvas and re-rendered only when the table state changes.
+  // The random shake is disabled there — the 3D bumper/ball/flipper
+  // objects are positioned from sim coordinates, so a shaken texture
+  // would misalign the 2D art from the 3D objects.
+  const shakeX = game.shake > 0 && !ui.frozen && !ui.texture3D ? (Math.random() - 0.5) * game.shake : 0;
+  const shakeY = game.shake > 0 && !ui.frozen && !ui.texture3D ? (Math.random() - 0.5) * game.shake : 0;
   ctx.save();
   ctx.translate(TABLE_OX + shakeX, TABLE_OY + shakeY);
   ctx.scale(TABLE_SX, TABLE_SY);
@@ -902,9 +947,14 @@ function drawTable(ctx, game, t, ui) {
   // at the bottom-left corner, where the sim's left wall curves in but the
   // fill ran straight down to (20,600). The plunger lane is part of the
   // fill now; drawPlunger darkens it with its own overlay.)
+  // In 3D texture mode the background gradient is much darker: under the
+  // 3D lights the build-M blues read pale and wash out the lanterns and
+  // dragon glow. The darker bed lets the lit elements pop at least as
+  // strongly as in the 2D build. The 2D game is untouched — this branch
+  // only runs when ui.texture3D is set.
   const g = ctx.createLinearGradient(0, 0, 0, 600);
-  g.addColorStop(0, C.playA);
-  g.addColorStop(1, C.playB);
+  g.addColorStop(0, ui.texture3D ? '#0d2f57' : C.playA);
+  g.addColorStop(1, ui.texture3D ? '#081a33' : C.playB);
   ctx.fillStyle = g;
   tableBoundaryPath(ctx);
   ctx.fill();
@@ -959,9 +1009,16 @@ function drawTable(ctx, game, t, ui) {
   // before the slings buried it under the sling fill.
   drawSpinner(ctx, table, game);
   drawPlunger(ctx, game);
-  drawFlippers(ctx, table);
-  drawBalls(ctx, game);
-  drawParticles(ctx, game);
+  if (ui.texture3D) {
+    // 3D texture mode: flippers and balls are real 3D objects that follow
+    // the sim every frame — the 2D ones would ghost at stale positions
+    // between texture re-renders. Particles are skipped too (they are
+    // time-animated; the 3D bumper flash carries the celebration).
+  } else {
+    drawFlippers(ctx, table);
+    drawBalls(ctx, game);
+    drawParticles(ctx, game);
+  }
   // Festival light particles drift over the table (item 3) — drawn after
   // the balls so the gold sparkles read on top of the playfield, before
   // the frame so the frame stays crisp.
@@ -2324,7 +2381,11 @@ function drawOverlays(ctx, game, t, ui) {
     // from ui.build in main.js (bumped with the cache-bust version); the
     // suffix names this build's theme.
     text(ctx, `BUILD ${String(ui.build || '').toUpperCase()} — PHASE D`, 640, 690, '700 13px system-ui, sans-serif', C.dim, 'center');
-  } else if (game.state === 'gameOver') {
+  } else if (game.state === 'gameOver' && !ui.use3D) {
+    // Canvas game-over panel — skipped while 3D is active: the 3D
+    // canvas (z-index 1) covers the 2D canvas in the table area, so
+    // this panel would be hidden. The DOM game-over panel (main.js,
+    // z-index 10) shows the same final table instead (task A).
     ctx.fillStyle = 'rgba(4,8,18,0.55)';
     ctx.fillRect(0, 0, W, H);
     // One opaque panel behind the whole final-score block (title, score,

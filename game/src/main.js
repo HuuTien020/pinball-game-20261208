@@ -9,6 +9,7 @@
 import { createGame, startGame, launchBall, setFlipper, nudge, stepGame, STEP } from './sim/sim.js?v=20261209m';
 import { createRules } from './sim/rules.js?v=20261209m';
 import { drawFrame } from './render/renderer.js?v=20261209m';
+import { createRenderer3D, is3DAvailable } from './render/render3d.js?v=20261209m';
 import { buildShot } from './render/shots.js?v=20261209m';
 import { createSynth } from './audio/synth.js?v=20261209m';
 import { createMusic } from './audio/music.js?v=20261209m';
@@ -60,21 +61,247 @@ demoBanner.id = 'demo-banner';
 demoBanner.textContent = 'DEMO — ATTRACT MODE · PRESS ANY KEY TO PLAY';
 demoBanner.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);background:rgba(10,20,40,0.92);color:#ffd76a;border:1.5px solid #ffd76a;padding:8px 18px;border-radius:999px;font:800 16px system-ui,sans-serif;letter-spacing:.08em;z-index:10;display:none;pointer-events:none;white-space:nowrap;';
 document.body.appendChild(demoBanner);
+// ---- Shot label (DOM pill, 3D mode only) ----
+// In 3D mode the WebGL canvas covers the table area and the canvas shot
+// label (renderer.js drawShotLabel, gold pill at screen y=66) ends up
+// UNDER it — only its gold top rim peeks out. So while 3D is active the
+// label is drawn as a DOM pill instead, positioned exactly where the
+// canvas label would be (centred on the canvas, top at 66/720 of the
+// canvas height), mirroring the demoBanner pattern. main.js sets
+// ui.shotLabelDom in drawStep(); the renderer skips its canvas label
+// while the DOM one is active. The 2D fallback path keeps the canvas
+// label, so build M looks unchanged.
+const shotLabelEl = document.createElement('div');
+shotLabelEl.id = 'shot-label';
+shotLabelEl.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);background:rgba(10,20,40,0.88);color:#ffd97a;border:1.5px solid #ffd97a;padding:8px 16px;border-radius:999px;font:800 17px system-ui,sans-serif;z-index:10;display:none;pointer-events:none;white-space:nowrap;';
+document.body.appendChild(shotLabelEl);
+let shotLabelShown = '';
+function placeShotLabel() {
+  const r = canvas.getBoundingClientRect();
+  const s = r.height / 720;
+  shotLabelEl.style.left = `${r.left + r.width / 2}px`;
+  shotLabelEl.style.top = `${r.top + 66 * s}px`;
+  shotLabelEl.style.fontSize = `${17 * s}px`;
+  shotLabelEl.style.padding = `${8 * s}px ${16 * s}px`;
+}
+placeShotLabel();
+window.addEventListener('resize', placeShotLabel);
+function updateShotLabelDom(show) {
+  const text = show ? ui.shotLabel : '';
+  if (show && shotLabelShown !== text) {
+    shotLabelEl.textContent = text;
+    shotLabelEl.style.display = 'block';
+    shotLabelShown = text;
+  } else if (!show && shotLabelShown !== '') {
+    shotLabelEl.style.display = 'none';
+    shotLabelShown = '';
+  }
+}
+// ---- Port mission list (with rewards) ----
+// A checklist of six port missions, shown in the right panel below the
+// Song Long logo (top y=574, clear of the label whose baseline is 570,
+// and ending ~645, clear of the ticker at y 684 with ~40 px to spare).
+// Moved up 28 px from y=602 (2026-12-11): the old list ended ~680,
+// only ~4 px above the ticker and crowded against the bottom edge.
+// It reads the SIM's authoritative mission state (rules.missions), which
+// latches each mission once achieved and grants the rewards:
+//   2 missions -> ball save ~10 s (a drain inside the window is rescued)
+//   4 missions -> extra ball (ballsLeft +1)
+//   6 missions -> Master Tide mode, 30 s (all multiplied shots pay x2 on
+//     top of TIDE; the first dock lock during it pays the jackpot).
+// The list shows the progress, which rewards are granted, and the live
+// countdown while a reward is active. It never writes to the sim and
+// never blocks a click (pointer-events:none). DOM, not canvas, so the
+// 2D renderer is untouched. The 6th mission keeps the label 'HARBOUR
+// MASTER' (the mission name) — the final MODE is 'Master Tide'
+// (MASTER_TIDE_NAME in rules.js, Tien 12:52 Option A).
+const missionsEl = document.createElement('div');
+missionsEl.id = 'missions';
+missionsEl.style.cssText = 'position:fixed;z-index:2;pointer-events:none;display:none;font-family:system-ui,sans-serif;';
+document.body.appendChild(missionsEl);
+const MISSIONS = [
+  { id: 'lanterns', label: '7 LANTERNS' },
+  { id: 'festival', label: 'FESTIVAL' },
+  { id: 'ramps', label: 'BOTH RAMPS' },
+  { id: 'tide5', label: 'TIDE ×5' },
+  { id: 'dragon', label: 'DRAGON PEARL' },
+  { id: 'master', label: 'HARBOUR MASTER' },
+];
+let missionsRendered = '';
+function resetMissions() {
+  // The sim owns the mission state (startGame resets it); here we only
+  // clear the render cache so the list repaints on the next frame.
+  missionsRendered = '';
+}
+function placeMissions() {
+  const r = canvas.getBoundingClientRect();
+  const x = r.left + (r.width * 1045) / 1280;
+  const y = r.top + (r.height * 574) / 720;
+  const w = (r.width * 225) / 1280;
+  missionsEl.style.left = `${x}px`;
+  missionsEl.style.top = `${y}px`;
+  missionsEl.style.width = `${w}px`;
+}
+placeMissions();
+window.addEventListener('resize', placeMissions);
+function updateMissions() {
+  const r = game.rules;
+  const m = r.missions;
+  const inPlay = game.state === 'playing' || game.state === 'serving' || game.state === 'ballEnd';
+  const n = m.count;
+  const saveActive = r.missionSaveUntil > r.time;
+  const mtActive = r.masterTide.active;
+  const saveSecs = saveActive ? Math.max(0, Math.ceil(r.missionSaveUntil - r.time)) : 0;
+  const mtSecs = mtActive ? Math.max(0, Math.ceil(r.masterTide.until - r.time)) : 0;
+  // The signature includes the countdown seconds so the active line
+  // repaints every second while a reward runs.
+  const sig = `${inPlay ? 1 : 0}|${n}|${m.saveGranted ? 1 : 0}${m.extraGranted ? 1 : 0}${m.masterTideGranted ? 1 : 0}|${saveActive ? saveSecs : 0}|${mtActive ? mtSecs : 0}`;
+  if (sig === missionsRendered) return;
+  missionsRendered = sig;
+  missionsEl.style.display = inPlay ? 'block' : 'none';
+  if (!inPlay) return;
+  const rows = MISSIONS.map((mm) => {
+    const done = m[mm.id];
+    return `<div style="color:${done ? '#ffd97a' : '#8fa8c8'};font:700 11px system-ui,sans-serif;white-space:nowrap;">${done ? '✓' : '○'} ${mm.label}</div>`;
+  });
+  // Rewards line: the three thresholds, each ✓ once granted. While a
+  // reward is live it becomes a countdown instead.
+  let rewardHtml;
+  if (mtActive) {
+    rewardHtml = `<div style="color:#ff9d5c;font:800 11px system-ui,sans-serif;white-space:nowrap;">MASTER TIDE ${mtSecs}s — ALL SHOTS ×2</div>`;
+  } else if (saveActive) {
+    rewardHtml = `<div style="color:#ffd97a;font:800 11px system-ui,sans-serif;white-space:nowrap;">BALL SAVE ${saveSecs}s — DRAIN RESCUED</div>`;
+  } else {
+    const seg = (granted, n2, txt) => `<span style="color:${granted ? '#ffd97a' : '#8fa8c8'}">${granted ? '✓' : n2} ${txt}</span>`;
+    rewardHtml = `<div style="font:700 11px system-ui,sans-serif;white-space:nowrap;">${seg(m.saveGranted, '2→', 'SAVE 10s')} · ${seg(m.extraGranted, '4→', 'BALL')} · ${seg(m.masterTideGranted, '6→', 'TIDE 30s')}</div>`;
+  }
+  missionsEl.innerHTML = `<div style="color:#ffb347;font:800 12px system-ui,sans-serif;letter-spacing:.08em;margin-bottom:1px;">PORT MISSIONS · ${n}/6</div>`
+    + rewardHtml
+    + `<div style="display:grid;grid-template-columns:1fr 1fr;gap:1px 6px;margin-top:2px;">${rows.join('')}</div>`;
+}
 const statusEl = document.getElementById('status');
-// Small mute indicator, bottom-right; only shown once music has started.
+// ---- DOM game-over panel (3D mode only) ----
+// The canvas game-over panel is drawn on the 2D canvas, which the 3D
+// WebGL canvas (z-index 1) covers in the table area — so in 3D mode the
+// panel would be hidden behind the 3D table. This DOM panel (z-index 10,
+// above the 3D canvas) shows the same final table when 3D is active
+// during game-over, so the 3D table stays visible around it and the
+// score stays readable. In 2D mode the canvas panel is used instead
+// (renderer.js skips the canvas panel while ui.use3D is true).
+// The panel is opaque; the PLAY AGAIN button restarts via onConfirm
+// (the same path as Space / Enter / the canvas button). The panel itself
+// is pointer-events:none so clicks outside the button still reach the
+// 2D canvas (which handles the button rect too).
+const gameOverEl = document.createElement('div');
+gameOverEl.id = 'gameover-panel';
+gameOverEl.style.cssText = 'position:fixed;z-index:10;pointer-events:none;display:none;font-family:system-ui,sans-serif;';
+document.body.appendChild(gameOverEl);
+let gameOverRendered = '';
+function placeGameOver() {
+  const r = canvas.getBoundingClientRect();
+  const x = r.left + (r.width * 440) / 1280;
+  const y = r.top + (r.height * 167) / 720;
+  const w = (r.width * 400) / 1280;
+  const h = (r.height * 333) / 720;
+  gameOverEl.style.left = `${x}px`;
+  gameOverEl.style.top = `${y}px`;
+  gameOverEl.style.width = `${w}px`;
+  gameOverEl.style.height = `${h}px`;
+}
+placeGameOver();
+window.addEventListener('resize', placeGameOver);
+function updateGameOverPanel(use3D) {
+  const show = game.state === 'gameOver' && use3D;
+  const sig = show ? `${game.finalScore}|${game.rules.rank}|${game.highRank}|${game.highs.map((h) => `${h.name}:${h.score}`).join(',')}` : '';
+  if (sig === gameOverRendered) return;
+  gameOverRendered = sig;
+  gameOverEl.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  const rankName = ['DECKHAND', 'MATE', 'PILOT', 'HARBOUR MASTER'][game.rules.rank] || '';
+  const rows = game.highs.slice(0, 5).map((h, i) => {
+    const isYou = game.highRank === i;
+    return `<div style="display:flex;justify-content:space-between;color:${isYou ? '#ffd97a' : '#dbe7f5'};font:700 16px system-ui,sans-serif;padding:2px 0;"><span>${i + 1}. ${h.name}</span><span>${h.score.toLocaleString('en-US')}</span></div>`;
+  }).join('');
+  gameOverEl.innerHTML = `<div style="background:#0d1b33;border:1.5px solid #3a5a8a;border-radius:12px;height:100%;box-sizing:border-box;padding:10px 28px;text-align:center;">`
+    + `<div style="color:#ffb347;font:800 56px system-ui,sans-serif;line-height:1;">GAME OVER</div>`
+    + `<div style="color:#8fa8c8;font:700 14px system-ui,sans-serif;margin-top:6px;">FINAL SCORE</div>`
+    + `<div style="color:#f2f6ff;font:800 44px system-ui,sans-serif;line-height:1.1;">${game.finalScore.toLocaleString('en-US')}</div>`
+    + `<div style="color:#ffb347;font:800 18px system-ui,sans-serif;margin-top:2px;">HARBOUR RANK: ${rankName}</div>`
+    + (game.highRank >= 0 ? `<div style="color:#2ec4b6;font:800 14px system-ui,sans-serif;margin-top:2px;">NEW HIGH SCORE — #${game.highRank + 1} ON THE TABLE!</div>` : '')
+    + `<div style="margin-top:6px;">${rows}</div>`
+    + `<button id="gameover-again" style="pointer-events:auto;cursor:pointer;background:#ffb347;color:#1a1206;border:none;border-radius:12px;font:800 22px system-ui,sans-serif;padding:12px 40px;margin-top:10px;">PLAY AGAIN</button>`
+    + `<div style="color:#8fa8c8;font:400 14px system-ui,sans-serif;margin-top:6px;">SPACE or click PLAY AGAIN</div>`
+    + `</div>`;
+  const btn = gameOverEl.querySelector('#gameover-again');
+  if (btn) btn.addEventListener('click', () => hooks.onConfirm());
+}
+// Small mute indicator, top-left just below the top bar (y 50-67):
+// the ticker occupies y 684-720, so bottom-right sat on the ticker
+// (Tien 11:55), and bottom:44px instead sat on the missions list's last
+// row (the list runs y 578-~645 at the right). The strip below the top
+// bar and above the left panel's first box is empty in every state.
+// Only shown once music has started.
 const musicStatus = document.createElement('div');
 musicStatus.id = 'music-status';
-musicStatus.style.cssText = 'position:fixed;right:12px;bottom:12px;color:#8fa3c8;font:700 12px system-ui,sans-serif;z-index:10;display:none;pointer-events:none;';
+musicStatus.style.cssText = 'position:fixed;left:12px;top:50px;color:#8fa3c8;font:700 12px system-ui,sans-serif;z-index:10;display:none;pointer-events:none;';
 document.body.appendChild(musicStatus);
+// ---- FPS meter (preview only, toggled with F) ----
+// A small overlay showing the live frame rate, the lowest frame rate
+// since the meter was turned on, and the render mode, so the preview
+// can be measured with a real number instead of feel. Hidden by
+// default; F toggles it (MIN resets each time it is turned on).
+// '2' forces the 2D renderer on/off for a feel comparison against 3D.
+// Render-only: never touches the sim. The mode reads "3D", "2D",
+// "2D (fallback)" or "2D (forced)" so a fallback / forced switch is
+// visible at a glance (the auto-fallback is one-way per session).
+const fpsEl = document.createElement('div');
+fpsEl.id = 'fps-meter';
+fpsEl.style.cssText = 'position:fixed;left:12px;top:12px;color:#7dff9e;background:rgba(0,0,0,0.65);font:700 14px ui-monospace,Menlo,Consolas,monospace;padding:6px 10px;border-radius:6px;z-index:10;display:none;pointer-events:none;white-space:nowrap;';
+document.body.appendChild(fpsEl);
+let fpsVisible = false;
+let fpsFrames = 0;
+let fpsLastAt = performance.now();
+let fpsValue = 0;
+// Lowest 500 ms-window fps since the meter was turned on — a fresh
+// measurement session each time F turns it on, so the number means
+// "worst moment of this preview run", not "worst moment of the day".
+let fpsMin = Infinity;
+// '2' key: force the 2D renderer for a feel comparison against 3D.
+// One-way auto-fallback still wins: if it already fired, toggling off
+// returns to 2D (fallback), not to 3D. Render-only, never touches sim.
+let force2D = false;
+function fpsMode() {
+  if (force2D) return '2D (forced)';
+  return fallback3D ? '2D (fallback)' : (r3d ? '3D' : '2D');
+}
+function fpsText() {
+  const minTxt = Number.isFinite(fpsMin) ? fpsMin : '—';
+  return `FPS ${fpsValue} · MIN ${minTxt} · ${fpsMode()}`;
+}
+function updateFpsMeter(now) {
+  fpsFrames++;
+  const elapsed = now - fpsLastAt;
+  if (elapsed >= 500) {
+    fpsValue = Math.round((fpsFrames * 1000) / elapsed);
+    fpsFrames = 0;
+    fpsLastAt = now;
+    if (fpsVisible) {
+      fpsMin = Math.min(fpsMin, fpsValue);
+      fpsEl.textContent = fpsText();
+    }
+  }
+}
+window.__fpsMeter = { get fps() { return fpsValue; }, get min() { return Number.isFinite(fpsMin) ? fpsMin : null; }, get visible() { return fpsVisible; }, get mode() { return fpsMode(); }, get forced() { return force2D; } };
 // Fallback: Web Audio unavailable — the game still plays, just silent.
-// A small non-blocking note (bottom-left, clear of the music status at
-// bottom-right); no alert dialog. synth.ensure() already guards every
-// audio call, so nothing here can crash the game.
+// A small non-blocking note (bottom-left, above the ticker band like
+// the music status, clear of the music status at bottom-right); no
+// alert dialog. synth.ensure() already guards every audio call, so
+// nothing here can crash the game.
 if (typeof window.AudioContext === 'undefined' && typeof window.webkitAudioContext === 'undefined') {
   const note = document.createElement('div');
   note.id = 'no-audio';
   note.textContent = '♪ Sound is unavailable in this browser — the game plays silent.';
-  note.style.cssText = 'position:fixed;left:12px;bottom:12px;color:#8fa3c8;font:700 12px system-ui,sans-serif;z-index:10;pointer-events:none;';
+  note.style.cssText = 'position:fixed;left:12px;bottom:44px;color:#8fa3c8;font:700 12px system-ui,sans-serif;z-index:10;pointer-events:none;';
   document.body.appendChild(note);
 }
 function showMusicStatus() {
@@ -93,12 +320,117 @@ if (shotNum >= 1 && shotNum <= 4) {
 
 const ui = { time: 0, frozen: shotNum >= 1, shotLabel, paused: false, build: '20261209m' };
 
+// ---- 3D render layer (full 3D build) ----
+// The 3D table (WebGL canvas over the table area) is used only while a
+// game is being played (playing / serving / ballEnd). Title and game-over
+// screens stay fully 2D, so their overlays are never covered by the 3D
+// canvas. If WebGL cannot be initialised, r3d is null and the game runs
+// entirely in 2D (the build-M renderer) — the fallback path.
+let r3d = null;
+if (is3DAvailable()) {
+  try {
+    r3d = createRenderer3D(canvas);
+  } catch {
+    r3d = null;
+  }
+}
+window.__tex3d = r3d ? r3d.stats : null;
+// ---- 3D auto-fallback (performance) ----
+// If the 3D renderer cannot sustain ~30 fps over a 2 s window in the
+// first seconds of play, fall back to 2D ONCE, for the session: the flag
+// never clears, so the game can never flip back to 3D mid-session. The
+// switch is a clean cut, not a flicker: drawFrame paints the full 2D
+// frame (table included) every frame from game state, so the 2D renderer
+// is always warm — the fallback frame simply draws the table in 2D and
+// hides the WebGL canvas. Read by tests via window.__fps3d.
+let fallback3D = false;
+let fpsWin = []; // rAF timestamps (ms) of frames rendered while 3D is active
+let fpsFirst3DAt = 0; // first timestamp 3D was active
+let fpsDecided = false; // decision made (fallback taken, or 3D kept)
+// Test hook (?nofallback=1): skip the auto-fallback so a test can measure
+// the steady-state 3D frame rate. Never used in normal play.
+const noFallback = params.get('nofallback') === '1';
+window.__fps3d = { active: false, fps: 0, samples: 0, fallback: false, monitoring: false, reason: '' };
+// One draw step: 2D frame (skips the table when 3D is active), then the
+// 3D table. Returns nothing.
+function drawStep(use3D) {
+  ui.use3D = use3D;
+  // DOM shot label while 3D is active (the WebGL canvas would cover
+  // the canvas label); the 2D path keeps the canvas label.
+  ui.shotLabelDom = !!ui.shotLabel && use3D;
+  updateShotLabelDom(ui.shotLabelDom);
+  drawFrame(ctx, game, ui);
+  if (use3D) {
+    r3d.show();
+    r3d.render(game, ui);
+  } else if (r3d) {
+    r3d.hide();
+  }
+}
+
 // Debug/test handles: the Playwright checks read flipper state, attract
 // state and music state through these.
 window.__game = game;
 window.__build = ui.build;
 window.__attract = { active: false };
 window.__music = music;
+// Debug/test handle for the mission list (read-only view of the sim state).
+window.__missions = { done: () => ({ ...game.rules.missions }), count: () => game.rules.missions.count };
+
+// ---- Floating score popups + combo callouts (Item 3, Tien 11:57) ----
+// Render/HUD only, no rule change. When a scoring event arrives (the
+// sim's event text carries "+N,NNN"), a gold "+N" floats up from the
+// ball's position and fades over ~1 s; when the TIDE multiplier rises,
+// a bigger "TIDE ×N!" callout appears. DOM, not canvas, so the popups
+// stay visible above the 3D table (the 2D canvas is covered there).
+// Capped at 8 live popups; each removes itself after its animation.
+const popupsLayer = document.createElement('div');
+popupsLayer.id = 'popups';
+popupsLayer.style.cssText = 'position:fixed;inset:0;z-index:5;pointer-events:none;overflow:hidden;';
+document.body.appendChild(popupsLayer);
+let livePopups = 0;
+function spawnPopup(text, cx, cy, big) {
+  if (livePopups >= 8) return;
+  const r = canvas.getBoundingClientRect();
+  const s = r.width / 1280;
+  const el = document.createElement('div');
+  el.style.cssText = `position:absolute;left:${r.left + cx * s}px;top:${r.top + cy * s}px;transform:translate(-50%,-50%);color:${big ? '#ffd97a' : '#ffe9a8'};font:${big ? '800 26px' : '800 17px'} system-ui,sans-serif;text-shadow:0 2px 6px rgba(0,0,0,0.8);white-space:nowrap;transition:transform 1s ease-out,opacity 1s ease-out;opacity:1;`;
+  el.textContent = text;
+  popupsLayer.appendChild(el);
+  livePopups += 1;
+  // Animate on the next frame (so the transition runs), then remove.
+  requestAnimationFrame(() => {
+    el.style.transform = `translate(-50%,-50%) translateY(${-34 * s}px)`;
+    el.style.opacity = '0';
+  });
+  setTimeout(() => { el.remove(); livePopups -= 1; }, 1050);
+}
+let lastPopupScore = 0;
+let lastPopupMult = 1;
+function checkScorePopups() {
+  // Score popups: when the score rises, float "+delta" from the ball
+  // (the ball is at the scoring event for targets, ramps and bumpers).
+  // Combo callout: a TIDE multiplier rise gets a bigger "TIDE xN!" shout.
+  // Render/HUD only — reads the score, never writes to the sim. Runs
+  // once per frame after the sim steps, so the delta is the frame's gain.
+  // The sound events carry no score text, so the delta (not the event
+  // text) is the source of truth.
+  const score = game.rules.score;
+  if (score > lastPopupScore && (game.state === 'playing' || game.state === 'ballEnd')) {
+    const ball = game.balls[0];
+    spawnPopup(`+${(score - lastPopupScore).toLocaleString('en-US')}`, ball ? ball.x : 640, ball ? ball.y : 360, false);
+  }
+  if (game.rules.mult > lastPopupMult && game.state === 'playing') {
+    spawnPopup(`TIDE ×${game.rules.mult}!`, 640, 200, true);
+  }
+  lastPopupScore = score;
+  lastPopupMult = game.rules.mult;
+  // A new game resets the baseline so the opening score is not a popup.
+  if (game.state === 'title' || game.state === 'gameOver') {
+    lastPopupScore = score;
+    lastPopupMult = 1;
+  }
+}
 
 // Drain the simulation's event queue into sounds.
 function pumpEvents() {
@@ -177,6 +509,23 @@ const hooks = {
   onMute() {
     music.toggleMute();
     showMusicStatus();
+  },
+  onFpsToggle() {
+    fpsVisible = !fpsVisible;
+    fpsEl.style.display = fpsVisible ? 'block' : 'none';
+    if (fpsVisible) {
+      // Fresh measurement session: the minimum resets each time the
+      // meter is turned on, and the window restarts so the first MIN
+      // value is measured from now, not from before the toggle.
+      fpsMin = Infinity;
+      fpsFrames = 0;
+      fpsLastAt = performance.now();
+      fpsEl.textContent = fpsText();
+    }
+  },
+  onForce2DToggle() {
+    force2D = !force2D;
+    if (fpsVisible) fpsEl.textContent = fpsText();
   },
   onFlipper(side, pressed) {
     setFlipper(game, side, pressed);
@@ -472,12 +821,20 @@ canvas.addEventListener('lostpointercapture', (e) => {
 window.addEventListener('blur', () => input.onBlur());
 
 // ---- frame loop: fixed timestep, 4 substeps per 60 fps frame ----
+// The sim is decoupled from the render rate: it advances by wall-clock
+// time (acc += dtMs), never by frame count. The per-frame catch-up is
+// capped at 500 ms (120 substeps at 1/240 s) so a long stall cannot
+// spiral — but at any fps down to 2 the sim still runs at real time, and
+// the 3D auto-fallback (above) moves slow machines to 2D within ~2 s
+// anyway. (Verified by shots/simtime-test.mjs, incl. sustained ~3 fps
+// in 3D with ?nofallback=1: game.time tracks wall time 1:1.)
 let last = performance.now();
 let acc = 0;
 let frames = 0;
+let prevState = game.state; // mission list resets on a new game
 
 function frame(now) {
-  const dtMs = Math.min(100, now - last);
+  const dtMs = Math.min(500, now - last);
   last = now;
   ui.time += dtMs / 1000;
   if (!ui.frozen && !paused) {
@@ -495,17 +852,58 @@ function frame(now) {
     }
     acc += dtMs / 1000;
     let n = 0;
-    while (acc >= STEP && n < 40) {
+    while (acc >= STEP && n < 120) {
       stepGame(game, input.input, STEP);
       acc -= STEP;
       n++;
     }
-    if (n >= 40) acc = 0; // never spiral after a long stall
+    if (n >= 120) acc = 0; // never spiral after a long stall
     pumpEvents();
+    checkScorePopups();
     pumpRuleSounds();
     updateMusicMode();
   }
-  drawFrame(ctx, game, ui);
+  // Mission list: a new game (title/gameOver -> serving/playing) resets
+  // the latches; the checklist itself updates every frame from the
+  // observed rules state. Frozen ?shot= states never run frame(), so the
+  // screenshots are unaffected.
+  if ((prevState === 'title' || prevState === 'gameOver') && (game.state === 'serving' || game.state === 'playing')) {
+    resetMissions();
+  }
+  prevState = game.state;
+  updateMissions();
+  // 3D active? (title stays 2D; game-over keeps the 3D table visible
+  // behind the DOM game-over panel — task A, Tien 12:09. Fallback is
+  // one-way; the '2' key forces 2D for comparison.)
+  let use3D = !!r3d && !fallback3D && !force2D && (game.state === 'playing' || game.state === 'serving' || game.state === 'ballEnd' || game.state === 'gameOver');
+  // FPS monitor: rolling 2 s window while 3D is active, decided within
+  // the first 6 s of 3D play. A window averaging < 30 fps falls back.
+  if (r3d && !fallback3D && !fpsDecided && !ui.frozen && !noFallback) {
+    if (use3D) {
+      if (!fpsFirst3DAt) fpsFirst3DAt = now;
+      fpsWin.push(now);
+      while (fpsWin.length && now - fpsWin[0] > 2000) fpsWin.shift();
+      const span = fpsWin.length > 1 ? (fpsWin[fpsWin.length - 1] - fpsWin[0]) / 1000 : 0;
+      if (span >= 1.9) {
+        const fps = (fpsWin.length - 1) / span;
+        window.__fps3d = { active: true, fps: +fps.toFixed(1), samples: fpsWin.length, fallback: false, monitoring: true, reason: '' };
+        if (fps < 30) {
+          fallback3D = true;
+          use3D = false;
+          window.__fps3d.fallback = true;
+          window.__fps3d.reason = `sustained ${fps.toFixed(1)} fps < 30 over ${span.toFixed(1)} s`;
+          fpsDecided = true;
+        }
+      }
+      if (now - fpsFirst3DAt > 6000) {
+        fpsDecided = true;
+        window.__fps3d.monitoring = false;
+      }
+    }
+  }
+  drawStep(use3D);
+  updateGameOverPanel(use3D);
+  updateFpsMeter(now);
   frames++;
   if (ui.frozen && frames === 2) {
     window.__shotReady = true;
@@ -515,8 +913,13 @@ function frame(now) {
 
 if (ui.frozen) {
   // Frozen shot: draw once (twice for safety) and signal readiness.
-  drawFrame(ctx, game, ui);
-  drawFrame(ctx, game, ui);
+  // 3D shows for the in-play shot states AND game-over, exactly like
+  // live play (task A: shot 4 in 3D).
+  const use3D = !!r3d && !force2D && (game.state === 'playing' || game.state === 'serving' || game.state === 'ballEnd' || game.state === 'gameOver');
+  drawStep(use3D);
+  drawStep(use3D);
+  updateMissions();
+  updateGameOverPanel(use3D);
   window.__shotReady = true;
 } else {
   requestAnimationFrame(frame);
